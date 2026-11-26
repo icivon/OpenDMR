@@ -30,13 +30,10 @@
  * OpenDMR, service: the radio, receive (radio_internal.h). After OpenDM32 functions/trx.c (trxSetModeAndBandwidth(),
  * trxSetFrequency(), trxActivateRx(), trxCheckAnalogSquelch()) and hardware/radioHardwareInterface.c (radioSetRx(),
  * radioAudioAmp(), radioReadRSSIAndNoiseFromRam()), DM32 branches: the channel set up, the FM / AM / SSB squelch, the
- * DMR signal, the S meter, the receive beeps, the audio switch and amplifier, the scan's readings. The squelch ran
- * from RAM while the FM audio went through the baseband and bus activity was heard in it; the FM audio has come
- * straight from the FD6818 since (docs/architecture.md 7), so it runs from the flash. In RAM still: what the DMR
- * interrupts call (radio_dmr_audio()).
+ * DMR signal, the S meter, the receive beeps, the audio switch and amplifier, the scan's readings. The squelch runs
+ * from RAM, from when the FM audio went through the baseband (audio switch low) and bus activity was heard in it.
  */
 
-#include <stdlib.h>
 #include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
@@ -75,7 +72,10 @@
 #define SQUELCH_HOLD_SSB_MS 500
 #define SIGNAL_SAMPLES     10
 #define SIGNAL_MOVE        2 // the shown signal follows the average when it moved this much
-#define SIGNAL_REDRAW_MS   500 // receiving: a UI_DATA_SIGNAL at least this often, the signal moved or not (#344)
+#define SIGNAL_POST_MS     200 // the UI hears of a new reading at most this often (the average's steps, not one jump)
+#define SIGNAL_STALE_MS    1000 // no reading for this long: the meter goes to zero (the receiver off, the engine away)
+#define SIGNAL_RAW_NOISE   54 // the DM-36's standby RSSI reading (0x67, 0..255), from the side-by-side test
+#define SIGNAL_DBM_NOISE   (-125) // what it stands for: S0's edge, under it the meter shows nothing
 #define RX_END_BEEP_MS     150 // the carrier end beep waits this long, a new carrier in it cancels both
 #define BEEP_RX_CARRIER    0x04 // settings.beep_options
 
@@ -127,25 +127,16 @@ int radio_band_of(uint32_t frequency)
     return (frequency >= UHF_FROM) ? 2 : ((frequency >= B220_FROM) ? 1 : 0);
 }
 
-// The noise level a squelch setting opens under (trxCheckAnalogSquelch()); level 1 (0 %): open whatever the noise, as
-// on most radios (the noise reading is 8 bits, so it never reaches the level and the hysteresis over it)
-static int noise_level(int sql)
-{
-    if (sql <= 1) {
-        return SQUELCH_OPEN;
-    }
-    return SQUELCH_MAX - ((sql - 1) * SQUELCH_STEP);
-}
-
-static int band_default_sql(void)
-{
-    return settings.squelch_defaults[radio_band_of(rs.channel.rx_freq)];
-}
-
-// The channel's (its 0: the band's default)
+// The noise level the squelch opens under (trxCheckAnalogSquelch()); level 1 (0 %): open whatever the noise, as on
+// most radios (the noise reading is 8 bits, so it never reaches the level and the hysteresis over it)
 static int squelch_level(void)
 {
-    return noise_level((rs.channel.sql != 0) ? rs.channel.sql : band_default_sql());
+    int level = (rs.channel.sql != 0) ? rs.channel.sql : settings.squelch_defaults[radio_band_of(rs.channel.rx_freq)];
+
+    if (level <= 1) {
+        return SQUELCH_OPEN;
+    }
+    return SQUELCH_MAX - ((level - 1) * SQUELCH_STEP);
 }
 
 // A carrier by the noise against the squelch level, without the squelch's side effects (the speaker, the LED, the
@@ -162,7 +153,7 @@ bool rx_noise_busy(void)
 
 // AM and SSB: the FM noise reading means nothing there, the squelch is on the signal (raw RSSI, 1 dB a step): level 1
 // (0 %) always open, then from -128 dBm up by 3 dB a level (-71 dBm at 100 %). 0: open.
-static int rssi_squelch_level(void)
+static int RAM_CODE rssi_squelch_level(void)
 {
     int level = (rs.channel.sql != 0) ? rs.channel.sql : settings.squelch_defaults[radio_band_of(rs.channel.rx_freq)];
 
@@ -278,7 +269,16 @@ static void RAM_CODE audio_amp(bool on)
 
 /* Receive */
 
-void post_signal(void)
+#if BOARD_VOLUME_POT
+// The reading the UI was last told about (post_signal()): a change has to reach the screen even when the next one
+// arrives while the post throttle's window is still busy (2026-11-28)
+static int posted_signal_dbm = 0x7FFFFFFF;
+// When the meter last read the receiver: with the power saving's receiver off, or the engine away, nothing updates the
+// average and the screen kept the level of the last call (2026-11-28)
+static TickType_t last_sample_at;
+#endif
+
+void RAM_CODE post_signal(void)
 {
     ui_event_t ev = {.type = UI_EVENT_DATA, .what = UI_DATA_SIGNAL};
 
@@ -570,9 +570,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
 
 // The shown signal: the average of the last readings, moved only by SIGNAL_MOVE or more (the stock firmware averages
 // too; the raw reading jumps a step or two all the time)
-static TickType_t signal_posted; // the last UI_DATA_SIGNAL of add_sample()
-
-static void add_sample(uint8_t signal)
+static void RAM_CODE add_sample(uint8_t signal)
 {
     uint32_t sum = 0;
 
@@ -596,16 +594,28 @@ static void add_sample(uint8_t signal)
     }
 
     int32_t average = (int32_t)(sum / SIGNAL_SAMPLES);
-    bool moved = abs(average - (int32_t)signal_shown) >= SIGNAL_MOVE;
-    TickType_t now = xTaskGetTickCount();
+    int32_t moved = average - signal_shown;
 
-    if (moved) {
+    if ((moved >= SIGNAL_MOVE) || (moved <= -SIGNAL_MOVE)) {
+#if BOARD_VOLUME_POT
         signal_shown = (uint8_t)average;
-    }
-    // the signal moved, or something heard on a steady one (a weak signal): the screens drawn, a call's timer moves
-    if (moved || (radio_is_receiving() && ((now - signal_posted) >= pdMS_TO_TICKS(SIGNAL_REDRAW_MS)))) {
-        post_signal();
-        signal_posted = now;
+#else
+        // Notify the UI only when the displayed, 3 dB-quantised reading changed: posting on every small reading moved
+        // the meter and redrew the receive screen constantly (2026-11-28)
+        int shown_before = radio_signal_dbm();
+
+        signal_shown = (uint8_t)average;
+        // The digital receivers do not post a signal when a call comes in: without this the screen stayed dark with
+        // the volume at 0, though the signal was there
+        if (!is_analog() && (radio_signal_dbm() != shown_before)) {
+            TickType_t now = xTaskGetTickCount();
+
+            if ((now - last_signal_post) >= pdMS_TO_TICKS(400)) {
+                last_signal_post = now;
+                post_signal();
+            }
+        }
+#endif
     }
 
 #if BOARD_VOLUME_POT
@@ -793,32 +803,12 @@ void dmr_signal(void)
 }
 
 // The monitor on this channel (radio_monitor())
-static bool monitored(void)
+static bool RAM_CODE monitored(void)
 {
     return rs.monitor && (rs.channel.rx_freq == rs.monitor_freq) && (rs.channel.mode == rs.monitor_mode);
 }
 
-// Someone on the channel, for the listen before a beacon or a data burst (radio.c): the squelch. An FM squelch held
-// open (level 1, the monitor) is open whatever the noise and tells nothing: then the noise against the band's default
-// level, which says busy only for a carrier (an open squelch on a satellite's downlink sent nothing, #348)
-bool rx_carrier_busy(void)
-{
-    if (!is_fm() || (!monitored() && (squelch_level() < SQUELCH_OPEN))) {
-        return rs.has_carrier || rs.speaker_open;
-    }
-
-    int level = noise_level(band_default_sql());
-    uint8_t signal;
-    uint8_t noise;
-
-    if (level >= SQUELCH_OPEN) {
-        return false; // the default open as well: nothing to tell a carrier by
-    }
-    trx_read_signal(&signal, &noise);
-    return noise < level;
-}
-
-void squelch_check(void)
+void RAM_CODE squelch_check(void)
 {
     uint8_t signal;
     uint8_t noise;
