@@ -17,7 +17,19 @@ from radio import Radio  # noqa: E402
 
 
 def main():
-    radio = Radio(os.environ.get('DM32_PORT', 'COM6'))
+    sym = {}
+    for line in subprocess.run([dm32dbg.NM, ELF], capture_output=True, text=True).stdout.splitlines():
+        p = line.split()
+        if len(p) == 3:
+            sym[p[2]] = int(p[0], 16)
+    radio = dm32dbg.Radio(os.environ.get('DM32_PORT', '/dev/ttyUSB0'))
+    scratch = sym['rx_frames']
+
+    def post(kind, key=0, modifiers=0, long_press=False, steps=0):
+        radio.mem_write_bytes(scratch, struct.pack('<IBBBxhH', kind, key, modifiers, int(long_press), steps, 0))
+        radio.call(sym['ui_post'], [scratch])
+        time.sleep(0.15)
+
     for arg in sys.argv[1:]:
         arg = arg.lower()
         if arg.startswith('rot:'):
