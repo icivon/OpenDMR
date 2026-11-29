@@ -61,6 +61,7 @@
 #include "fm_radio.h"
 #include "radio.h"
 #include "sound.h"
+#include "board.h"
 
 #define POLL_MS          20 // RDS: a group every 88 ms, the chip keeps the last one only
 #define STATUS_EVERY     15 // polls: the status every 300 ms
@@ -219,9 +220,15 @@ static void enter(void *arg)
     if (fm_broadcast_is_on()) {
         fm_broadcast_pause(false); // back after a call
     } else if (!fm_broadcast_start(frequency)) {
+#if BOARD_DM36
+        // Nothing answers on the receiver's pins (docs/dm36-porting.md 4.1.1): the screen still opens, the interface
+        // to look at, the dial turning, but the notice says why no station will be heard.
+        ui_notify(TEXT_FM_RADIO, TEXT_ERROR, UI_NOTICE_ERROR, 2500);
+#else
         sound_play(SOUND_ERROR); // no receiver
         ui_pop();
         return;
+#endif
     }
     playing = true;
     save();

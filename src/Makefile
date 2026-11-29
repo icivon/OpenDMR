@@ -58,6 +58,11 @@ DEBUG_KEEP := -Wl,--undefined=vocoder_bench -Wl,--undefined=p25_phy_capture -Wl,
 endif
 LDFLAGS := $(CPU) -nostartfiles -Wl,--gc-sections -Wl,--undefined=serial_update_marker $(DEBUG_KEEP) \
            -Wl,-Map,$(TARGET).map -T ckcpu.ld
+
+# dm36_fm_probe() is only reachable from the debug link, so gc-sections would drop it.
+ifeq ($(BOARD),dm36)
+LDFLAGS += -Wl,--undefined=dm36_fm_probe -Wl,--undefined=dm36_fm_i2c_scan
+endif
 LIBS    := -lm -lc -lgcc
 
 # Layers, see docs/architecture.md
@@ -68,7 +73,8 @@ ifeq ($(BOARD),dm36)
 # the upstream transceiver driver layer), so the shared FD6818 drivers stay untouched and upstream merges
 # stay conflict-free.
 C_SRCS  := $(filter-out services/gps.c drivers/trx_fd6818.c drivers/trx_fd6818b.c,$(C_SRCS)) \
-           board/gps_stub.c board/dm36/trx_dm36.c board/dm36/uart2_dm36.c board/dm36/bluetooth.c
+           board/gps_stub.c board/dm36/trx_dm36.c board/dm36/uart2_dm36.c board/dm36/bluetooth.c \
+           board/dm36/fm_probe.c
 endif
 S_SRCS  := $(foreach d,$(SRCDIRS),$(wildcard $(d)/*.S))
 OBJS    := $(addprefix $(BUILD)/,$(C_SRCS:.c=.o) $(S_SRCS:.S=.o))            $(patsubst $(VOCODER)/%.c,$(BUILD)/vocoder/%.o,$(wildcard $(VOCODER)/*.c)) \
