@@ -143,7 +143,8 @@ static bool erase_sector_raw(uint32_t address)
     return wait_ready(SECTOR_ERASE_MS);
 }
 
-static bool program_page_raw(uint32_t address, const uint8_t *data)
+// length bytes from address, within one page (bits only cleared: onto erased bytes)
+static bool program_raw(uint32_t address, const uint8_t *data, uint32_t length)
 {
     uint8_t cmd[4];
 
@@ -151,9 +152,14 @@ static bool program_page_raw(uint32_t address, const uint8_t *data)
     write_enable();
     select();
     spi0_write(cmd, sizeof(cmd));
-    spi0_write(data, FLASH_PAGE_SIZE);
+    spi0_write(data, length);
     deselect();
     return wait_ready(PAGE_PROGRAM_MS);
+}
+
+static bool program_page_raw(uint32_t address, const uint8_t *data)
+{
+    return program_raw(address, data, FLASH_PAGE_SIZE);
 }
 
 bool flash_init(void)
@@ -229,6 +235,33 @@ bool flash_write_sector_raw(uint32_t address, const uint8_t *data)
     }
     lock();
     ok = write_sector_raw_locked(address, data);
+    unlock();
+    return ok;
+}
+
+bool flash_erase_sector_raw(uint32_t address)
+{
+    bool ok;
+
+    if (((address % FLASH_SECTOR_SIZE) != 0) || (address >= FLASH_SIZE)) {
+        return false;
+    }
+    lock();
+    ok = erase_sector_raw(address);
+    unlock();
+    return ok;
+}
+
+bool flash_program_raw(uint32_t address, const uint8_t *data, uint32_t length)
+{
+    bool ok;
+
+    if ((length == 0) || (address >= FLASH_SIZE) ||
+        (((address % FLASH_PAGE_SIZE) + length) > FLASH_PAGE_SIZE)) {
+        return false;
+    }
+    lock();
+    ok = program_raw(address, data, length);
     unlock();
     return ok;
 }

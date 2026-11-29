@@ -54,7 +54,6 @@
 #define LOW_BATTERY_MS      (5 * 60 * 1000) // LOW_BATTERY_INTERVAL: the low battery beep again after this
 #define CHECK_MS            1000 // the idle task looks at the battery this often
 
-#define CUSTOM_DATA_TYPE_BEEP 2   // the boot melody of the codeplug: (note, length) byte pairs, ended by a 0 length
 #define BOOT_NOTES_MAX        255 // soundCreateSong()
 #define BOOT_NOTE_MS          27  // a length unit
 
@@ -80,8 +79,6 @@ const int16_t SOUND_DMR_TX_START[] = {800, 50, -1, -1};
 const int16_t SOUND_DMR_TX_STOP[] = {500, 50, -1, -1};
 const int16_t SOUND_1750[] = {1750, 10000, -1, -1};
 static int16_t dtmf_melody[] = {0, 10000, -1, -1}; // sound_play_dtmf(): the low tone here, the high one aside
-
-#define SOUND_TX_TONES_DATA_TYPE 0x44540001 // a custom data block of this firmware ("DT", 1)
 
 // The patterns of the FM transmit tones
 static const int16_t TX_TONE_BEEP[] = {1000, 120, -1, -1};
@@ -345,7 +342,7 @@ void sound_start(void)
 {
     sound_tx_tones_t stored;
 
-    if (custom_data_read(SOUND_TX_TONES_DATA_TYPE, (uint8_t *)&stored, sizeof(stored))) {
+    if (custom_data_read(CUSTOM_DATA_TYPE_TX_TONES, (uint8_t *)&stored, sizeof(stored))) {
         sound_tx_tones = stored;
     }
     task = xTaskCreateStatic(sound_task, "sound", sizeof(task_stack) / sizeof(task_stack[0]), NULL,
@@ -436,7 +433,7 @@ void sound_tx_tones_changed(void)
 void sound_tx_tones_save(void)
 {
     if (tx_tones_changed &&
-        custom_data_write(SOUND_TX_TONES_DATA_TYPE, (const uint8_t *)&sound_tx_tones, sizeof(sound_tx_tones))) {
+        custom_data_write(CUSTOM_DATA_TYPE_TX_TONES, (const uint8_t *)&sound_tx_tones, sizeof(sound_tx_tones))) {
         tx_tones_changed = false;
     }
 }

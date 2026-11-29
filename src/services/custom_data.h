@@ -35,10 +35,22 @@
 // The OpenGD77 custom data of the codeplug (the CPS writes it): "OpenGD77" and 4 bytes at the start of the flash part
 // of the codeplug, then blocks of a header (type, length) and the data; an empty block has the type and length
 // 0xFFFFFFFF.
-#define CUSTOM_DATA_TYPE_BOOT_IMAGE    1
-#define CUSTOM_DATA_TYPE_SATELLITE_TLE 3
-#define CUSTOM_DATA_TYPE_THEME_DAY     4
+#define CUSTOM_DATA_TYPE_BOOT_IMAGE    1 // boot_screen.c: palette + 240 x 320 x 4 bit
+#define CUSTOM_DATA_TYPE_BEEP          2 // sound.c: the boot melody, (note, length) byte pairs ended by a 0 length
+#define CUSTOM_DATA_TYPE_SATELLITE_TLE 3 // satellite.c
+#define CUSTOM_DATA_TYPE_THEME_DAY     4 // OpenGD77's
 #define CUSTOM_DATA_TYPE_THEME_NIGHT   5
+
+// The blocks of this firmware ("DT" n)
+#define CUSTOM_DATA_TYPE_TX_TONES        0x44540001 // sound.c
+#define CUSTOM_DATA_TYPE_KEYMAP          0x44540002 // keymap.c
+#define CUSTOM_DATA_TYPE_FM_STATE        0x44540003 // fm_radio.c
+#define CUSTOM_DATA_TYPE_LANGUAGE_NUMBER 0x44540004 // language.c: before the language files, the language's number
+#define CUSTOM_DATA_TYPE_SKIP_LIST       0x44540005 // scan.c: VFO frequencies skipped for good
+#define CUSTOM_DATA_TYPE_NXDN_ID         0x44540006 // nxdn_id.c
+#define CUSTOM_DATA_TYPE_THEMES          0x44540007 // theme.c: the user's themes
+#define CUSTOM_DATA_TYPE_LANGUAGE        0x44540008 // language.c: the language code
+#define CUSTOM_DATA_TYPE_MENU_PLACES     0x4D454E55 // list.c ("MENU")
 
 uint32_t custom_data_find(uint32_t type, uint32_t *length);                  // the data address in the window; 0: none
 bool custom_data_read(uint32_t type, uint8_t *data, uint32_t length);        // the block must have that length

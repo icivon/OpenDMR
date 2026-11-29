@@ -106,9 +106,11 @@ void bottom_bar_draw_soft_keys(const char *left, const char *right); // NULL: no
 // ---- S meter: S1 - S9, then +10 - +40 dB (the transmit panel, the lists... come with their screens) ----
 #define S_METER_HEIGHT         66
 #define S_METER_COMPACT_HEIGHT 24
+#define S_METER_THIN_HEIGHT    21 // a line: the reading (17 px), then thin segments (the dual watch's paths)
 
 typedef struct {
     bool compact;
+    bool thin;      // one line of small text: the reading, thin segments after it, no scale
     bool active;    // false: the area is cleared
     bool open;      // squelch open (audio): the reading in the receive colour
     int8_t s_units; // 0 to 9
@@ -120,8 +122,8 @@ typedef struct {
 void s_meter_set_signal(s_meter_data_t *data, int dbm);
 // The status bar's signal bars for the S meter: one from S1, all from S8
 int8_t s_meter_bars(const s_meter_data_t *data);
-void s_meter_draw(int32_t y,
-                  const s_meter_data_t *data); // rows y .. y + (compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT) - 1
+// rows y .. y + (thin ? S_METER_THIN_HEIGHT : compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT) - 1
+void s_meter_draw(int32_t y, const s_meter_data_t *data);
 
 // ---- List: title bar, rows of an icon, a name and a value (menus, settings) ----
 #define LIST_VIEW_ROWS       7 // rows on the screen, the selected one in the middle (OpenGD77 menus)

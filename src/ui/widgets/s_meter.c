@@ -38,6 +38,8 @@
 #define SEGMENTS        13
 #define GAP             3
 #define COMPACT_READING 70 // width of the reading in the compact form
+#define THIN_BAR        7  // the thin form's segments: high, from the top of its line
+#define THIN_BAR_TOP    6  // (centred on the reading's capitals)
 
 // The usual scale: S1 at -121 dBm, 6 dB a unit, S9 at -73 dBm. With no antenna the receiver reads -140 dBm (VHF) and
 // -135 dBm (UHF), and a quiet channel outdoors shows S0; indoors, electronics' noise can light S1 (-116 dBm on VHF
@@ -67,30 +69,45 @@ void s_meter_draw(int32_t y, const s_meter_data_t *data)
 {
     static const char *const scale[SEGMENTS] = {"1",  NULL, "3",  NULL,  "5",  NULL, "7",
                                                 NULL, "9",  NULL, "+20", NULL, "+40"};
-    const int32_t bar_x = WIDGET_MARGIN + (data->compact ? COMPACT_READING : 0);
+    // thin: the reading's room as wide as the widest, "S9+40" (nothing moves when it changes)
+    const int32_t bar_x = WIDGET_MARGIN + (data->thin ? (font_text_width(&font_roboto17, "S9+40") + 8)
+                                                     : (data->compact ? COMPACT_READING : 0));
     const int32_t width = FB_WIDTH - WIDGET_MARGIN - bar_x;
     const int32_t segment = (width - ((SEGMENTS - 1) * GAP)) / SEGMENTS;
     // compact: as high as the reading's capitals and digits beside it (roboto20: 14 rows from 5 below the top)
-    const int32_t bar_height = (data->compact ? 14 : 12);
-    const int32_t bar_y = (data->compact ? (y + 5) : (y + 30));
+    const int32_t bar_height = (data->thin ? THIN_BAR : (data->compact ? 14 : 12));
+    const int32_t bar_y = y + (data->thin ? THIN_BAR_TOP : (data->compact ? 5 : 30));
     char reading[12];
 
-    draw_fill_rect(0, y, FB_WIDTH, (data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT), THEME_COLOUR_BACKGROUND);
+    draw_fill_rect(0, y, FB_WIDTH,
+                   (data->thin ? S_METER_THIN_HEIGHT : (data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT)),
+                   THEME_COLOUR_BACKGROUND);
 
     if (!data->active) {
         return;
     }
 
-    const font_t *font = (data->compact ? &font_roboto20 : &font_roboto22);
-    const font_t *small = (data->compact ? &font_roboto14 : &font_roboto17);
-
     snprintf(reading, sizeof(reading), "S%d", ((data->over_s9 > 0) ? 9 : data->s_units));
-    draw_text(WIDGET_MARGIN, y, reading, font, FONT_ALIGN_LEFT, (data->open ? THEME_COLOUR_RX : THEME_COLOUR_TEXT));
-    if (data->over_s9 > 0) {
-        // over S9: "+20dB" smaller and red, on the same baseline
-        snprintf(reading, sizeof(reading), "+%ddB", data->over_s9);
-        draw_text(WIDGET_MARGIN + font_text_width(font, "S9") + 2, y + font->ascent - small->ascent, reading, small,
-                  FONT_ALIGN_LEFT, THEME_COLOUR_TX);
+    if (data->thin) {
+        // "S7" green, grey when closed; over S9 only the part over it red: "S9" "+20"
+        int32_t x = font_draw_text(WIDGET_MARGIN, y, reading, &font_roboto17, FONT_ALIGN_LEFT,
+                                   theme_colour(data->open ? THEME_COLOUR_RX : THEME_COLOUR_TEXT_DIM));
+
+        if (data->over_s9 > 0) {
+            snprintf(reading, sizeof(reading), "+%d", data->over_s9);
+            draw_text(x, y, reading, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TX);
+        }
+    } else {
+        const font_t *font = (data->compact ? &font_roboto20 : &font_roboto22);
+        const font_t *small = (data->compact ? &font_roboto14 : &font_roboto17);
+
+        draw_text(WIDGET_MARGIN, y, reading, font, FONT_ALIGN_LEFT, (data->open ? THEME_COLOUR_RX : THEME_COLOUR_TEXT));
+        if (data->over_s9 > 0) {
+            // over S9: "+20dB" smaller and red, on the same baseline
+            snprintf(reading, sizeof(reading), "+%ddB", data->over_s9);
+            draw_text(WIDGET_MARGIN + font_text_width(font, "S9") + 2, y + font->ascent - small->ascent, reading,
+                      small, FONT_ALIGN_LEFT, THEME_COLOUR_TX);
+        }
     }
 
     for (int32_t i = 0; i < SEGMENTS; i++) {
@@ -100,7 +117,7 @@ void s_meter_draw(int32_t y, const s_meter_data_t *data)
         draw_fill_rect(x, bar_y, segment, bar_height,
                        (lit ? ((i < 9) ? THEME_COLOUR_RX : THEME_COLOUR_TX) : THEME_COLOUR_OFF));
 
-        if (!data->compact && scale[i]) {
+        if (!data->compact && !data->thin && scale[i]) {
             draw_text(x + (segment / 2), bar_y + bar_height + 4, scale[i], &font_roboto12, FONT_ALIGN_CENTER,
                       THEME_COLOUR_TEXT_DIM);
         }

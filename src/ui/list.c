@@ -235,8 +235,7 @@ static const char *format_value(const ui_item_t *item, char *buffer, size_t size
    Always kept while the radio is on; over a restart only with the option (general options, off by default): then in
    a custom data block of the codeplug, written at the power off when one moved (no flash write while using them) */
 
-#define PLACES_MAX       32
-#define PLACES_DATA_TYPE 0x4D454E55 // "MENU"
+#define PLACES_MAX 32
 
 typedef struct {
     uint16_t id; // 0: free
@@ -258,13 +257,13 @@ static void places_save(void)
 {
     if (places_changed) {
         places_changed = false;
-        (void)custom_data_write(PLACES_DATA_TYPE, (const uint8_t *)&block, sizeof(block));
+        (void)custom_data_write(CUSTOM_DATA_TYPE_MENU_PLACES, (const uint8_t *)&block, sizeof(block));
     }
 }
 
 void ui_list_places_load(void)
 {
-    if (!custom_data_read(PLACES_DATA_TYPE, (uint8_t *)&block, sizeof(block)) || (block.kept != 1)) {
+    if (!custom_data_read(CUSTOM_DATA_TYPE_MENU_PLACES, (uint8_t *)&block, sizeof(block)) || (block.kept != 1)) {
         memset(&block, 0, sizeof(block)); // not kept: the menus start at their first item
     }
     power_off_save_register(places_save);

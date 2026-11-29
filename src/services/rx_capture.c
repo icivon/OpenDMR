@@ -27,10 +27,12 @@
  */
 
 /*
- * OpenDMR, service (debug): the received AMBE frames to the data flash (rx_capture.h). The decoder fills one of two
- * 4 KB RAM sectors; a low priority task writes a full one, or the one being filled 1 s after the last frame (the end
- * of a call: the rest erased). The HR_C7000 task never waits for the flash: when both sectors wait, frames are dropped
- * (counted in rx_capture_dropped).
+ * OpenDMR, service (debug): the received AMBE frames to the data flash (rx_capture.h). The decoder puts each frame into
+ * a small RAM ring (64 frames, 1.3 s); a low priority task programs them a page at a time (256 bytes, about 1 ms)
+ * onto a sector of the debug area erased beforehand (debug_log_take_sector(), flash_program_raw()): the next sector is
+ * taken and erased when one starts, so no erase (up to 0.4 s) comes between the frames. 1 s after the last frame (the
+ * end of a call) what is in the ring is programmed too; the rest of that page is programmed later (onto its erased
+ * bytes). The HR_C7000 task never waits for the flash: a full ring drops the frame (rx_capture_dropped).
  */
 
 #include "rx_capture.h"
@@ -42,25 +44,25 @@
 #include "FreeRTOS.h"
 #include "task.h"
 #include "flash.h"
+#include "debug_log.h"
 
-#define RECORD_SIZE      16
-#define RECORDS          (FLASH_SECTOR_SIZE / RECORD_SIZE)
-#define IDLE_FLUSH_MS    1000
-#define TASK_PRIORITY    1
-#define NO_SEQ           0xFFFFFFFFUL
-#define SEQ_MASK         0xFFFFFFUL // 3 bytes
+#define RECORD_SIZE   16
+#define RING          64 // frames: 1.3 s of voice, a power of two
+#define IDLE_FLUSH_MS 1000
+#define TASK_PRIORITY 1
+#define SEQ_MASK      0xFFFFFFUL // 3 bytes
 
-static uint8_t buffers[2][FLASH_SECTOR_SIZE];
-static volatile int filling;         // the buffer the decoder fills
-static volatile int count;           // records in it
-static volatile int full = -1;       // a buffer to write, -1: none
+static uint8_t ring[RING][RECORD_SIZE];
+static volatile uint32_t head;  // frames put in (the decoder's)
+static volatile uint32_t tail;  // frames programmed (the task's)
 static volatile TickType_t last_frame;
 static uint32_t seq;
 static uint8_t call;
-static int next_sector;
-uint32_t rx_capture_dropped;         // read over the cable
-uint32_t rx_capture_written;
-uint8_t rx_capture_read_buffer[1024]; // tools/debug/rx_capture.py: flash_read_raw() into it, then read over the cable
+static uint32_t sector;         // the sector being filled (raw address), 0: none yet
+static uint32_t next_sector;    // the next one, taken and erased already
+static uint32_t write_at;       // where the next frame goes in sector
+uint32_t rx_capture_dropped;    // read over the cable (tools/debug/rx_capture.py)
+uint32_t rx_capture_written;    // sectors started
 
 static TaskHandle_t task;
 static StaticTask_t task_tcb;
@@ -73,22 +75,20 @@ void rx_capture_new_call(void)
 
 void rx_capture_frame(const uint8_t ambe[9], int kind)
 {
+    uint32_t ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    bool wake;
+
     if (task == NULL) {
         return;
     }
     taskENTER_CRITICAL();
-    if (count >= RECORDS) {
-        if (full >= 0) {
-            rx_capture_dropped++; // both buffers wait for the flash
-            taskEXIT_CRITICAL();
-            return;
-        }
-        full = filling;
-        filling ^= 1;
-        count = 0;
+    if ((head - tail) >= RING) {
+        rx_capture_dropped++; // the flash fell 1.3 s behind
+        taskEXIT_CRITICAL();
+        return;
     }
-    uint8_t *r = &buffers[filling][count * RECORD_SIZE];
-    uint32_t ms = xTaskGetTickCount() * portTICK_PERIOD_MS;
+    uint8_t *r = ring[head % RING];
+
     r[0] = seq & 0xFF;
     r[1] = (seq >> 8) & 0xFF;
     r[2] = (seq >> 16) & 0xFF;
@@ -98,49 +98,54 @@ void rx_capture_frame(const uint8_t ambe[9], int kind)
     memcpy(r + 5, ambe, 9);
     r[14] = (uint8_t)kind;
     r[15] = call;
-    count++;
+    head++;
     last_frame = xTaskGetTickCount();
-    bool wake = (count >= RECORDS) && (full < 0);
-    if (wake) {
-        full = filling;
-        filling ^= 1;
-        count = 0;
-    }
+    wake = (((head - tail) * RECORD_SIZE) >= (FLASH_PAGE_SIZE - (write_at % FLASH_PAGE_SIZE))); // a page's worth
     taskEXIT_CRITICAL();
     if (wake) {
         xTaskNotifyGive(task);
     }
 }
 
-// The sector after the one whose first record has the highest sequence number; the numbers go on past that sector
-static void find_place(void)
+// A sector of the debug area taken, erased, its head programmed: its raw address, 0: none
+static uint32_t prepare_sector(void)
 {
-    uint32_t best = NO_SEQ;
+    uint8_t h[DEBUG_SECTOR_HEAD];
+    uint32_t address = debug_log_take_sector('C', h);
 
-    next_sector = 0;
-    seq = 0;
-    for (int s = 0; s < RX_CAPTURE_SECTORS; s++) {
-        uint8_t first[3];
-
-        if (flash_read_raw(RX_CAPTURE_BASE + (s * FLASH_SECTOR_SIZE), first, sizeof(first))) {
-            uint32_t v = first[0] | (first[1] << 8) | ((uint32_t)first[2] << 16);
-
-            if ((v != SEQ_MASK) && ((best == NO_SEQ) || (v > best))) {
-                best = v;
-                next_sector = (s + 1) % RX_CAPTURE_SECTORS;
-            }
-        }
+    if ((address == 0) || !flash_erase_sector_raw(address) || !flash_program_raw(address, h, sizeof(h))) {
+        return 0;
     }
-    if (best != NO_SEQ) {
-        seq = (best + RECORDS) & SEQ_MASK;
-    }
+    rx_capture_written++;
+    return address;
 }
 
-static void write_buffer(int b)
+// The frames waiting, programmed up to the end of the current page: false when there was nothing to do
+static bool program_some(void)
 {
-    flash_write_sector_raw(RX_CAPTURE_BASE + (next_sector * FLASH_SECTOR_SIZE), buffers[b]);
-    next_sector = (next_sector + 1) % RX_CAPTURE_SECTORS;
-    rx_capture_written++;
+    uint32_t waiting = head - tail;
+    uint32_t n;
+
+    if (waiting == 0) {
+        return false;
+    }
+    if ((sector == 0) || (write_at >= (sector + FLASH_SECTOR_SIZE))) {
+        sector = (next_sector != 0) ? next_sector : prepare_sector();
+        next_sector = prepare_sector(); // ahead: no erase when this one is full
+        if (sector == 0) {
+            tail += waiting; // no flash: the frames dropped
+            rx_capture_dropped += waiting;
+            return false;
+        }
+        write_at = sector + DEBUG_SECTOR_HEAD;
+    }
+    n = (FLASH_PAGE_SIZE - (write_at % FLASH_PAGE_SIZE)) / RECORD_SIZE; // to the page's end
+    n = (waiting < n) ? waiting : n;
+    n = ((RING - (tail % RING)) < n) ? (RING - (tail % RING)) : n; // to the ring's end
+    (void)flash_program_raw(write_at, ring[tail % RING], n * RECORD_SIZE);
+    write_at += n * RECORD_SIZE;
+    tail += n; // the slots free for the decoder only now
+    return true;
 }
 
 static void capture_task(void *arg)
@@ -148,34 +153,18 @@ static void capture_task(void *arg)
     (void)arg;
     for (;;) {
         ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(IDLE_FLUSH_MS / 2));
-        int b = -1;
-
-        taskENTER_CRITICAL();
-        if (full >= 0) {
-            b = full;
-        } else if ((count > 0) && ((xTaskGetTickCount() - last_frame) >= pdMS_TO_TICKS(IDLE_FLUSH_MS))) {
-            memset(&buffers[filling][count * RECORD_SIZE], 0xFF, (RECORDS - count) * RECORD_SIZE);
-            b = filling;
-            full = b;
-            filling ^= 1;
-            count = 0;
-        }
-        taskEXIT_CRITICAL();
-        if (b >= 0) {
-            write_buffer(b);
-            memset(buffers[b], 0xFF, FLASH_SECTOR_SIZE);
-            taskENTER_CRITICAL();
-            full = -1;
-            taskEXIT_CRITICAL();
+        // a page's worth waiting, or the call over: programmed
+        while ((((head - tail) * RECORD_SIZE) >= (FLASH_PAGE_SIZE - (write_at % FLASH_PAGE_SIZE))) ||
+               ((head != tail) && ((xTaskGetTickCount() - last_frame) >= pdMS_TO_TICKS(IDLE_FLUSH_MS)))) {
+            if (!program_some()) {
+                break;
+            }
         }
     }
 }
 
 void rx_capture_start(void)
 {
-    memset(buffers, 0xFF, sizeof(buffers));
-    memset(rx_capture_read_buffer, 0, sizeof(rx_capture_read_buffer)); // referenced: kept by the linker
-    find_place();
     task = xTaskCreateStatic(capture_task, "capture", sizeof(task_stack) / sizeof(task_stack[0]), NULL,
                              TASK_PRIORITY, task_stack, &task_tcb);
 }

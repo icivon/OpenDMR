@@ -278,78 +278,78 @@ bool scan_skipped_add(scan_skipped_t *skipped, uint32_t value)
 
 /* Skipped for good: VFO frequencies (the channels have their skip flags in the codeplug) */
 
-#define SAVED_DATA_TYPE 0x44540005 // a custom data block of this firmware ("DT", 5)
 
 typedef struct {
     uint32_t count;
-    uint32_t frequency[SCAN_SAVED_MAX];
-} saved_t;
+    uint32_t frequency[SCAN_SKIP_MAX];
+} skip_list_t;
 
-static saved_t saved;
-static bool saved_loaded = false;
+static skip_list_t skip_list;
+static bool skip_list_loaded = false;
 
-static void saved_load(void)
+static void load_skip_list(void)
 {
-    if (!saved_loaded) {
-        if (!custom_data_read(SAVED_DATA_TYPE, (uint8_t *)&saved, sizeof(saved)) || (saved.count > SCAN_SAVED_MAX)) {
-            saved.count = 0;
+    if (!skip_list_loaded) {
+        if (!custom_data_read(CUSTOM_DATA_TYPE_SKIP_LIST, (uint8_t *)&skip_list, sizeof(skip_list)) ||
+            (skip_list.count > SCAN_SKIP_MAX)) {
+            skip_list.count = 0;
         }
-        saved_loaded = true;
+        skip_list_loaded = true;
     }
 }
 
-bool scan_saved_has(uint32_t frequency)
+bool scan_skip_has(uint32_t frequency)
 {
-    saved_load();
-    for (uint32_t i = 0; i < saved.count; i++) {
-        if (saved.frequency[i] == frequency) {
+    load_skip_list();
+    for (uint32_t i = 0; i < skip_list.count; i++) {
+        if (skip_list.frequency[i] == frequency) {
             return true;
         }
     }
     return false;
 }
 
-bool scan_saved_add(uint32_t frequency)
+bool scan_skip_add(uint32_t frequency)
 {
-    if (scan_saved_has(frequency)) {
+    if (scan_skip_has(frequency)) {
         return true;
     }
-    if (saved.count >= SCAN_SAVED_MAX) {
+    if (skip_list.count >= SCAN_SKIP_MAX) {
         return false;
     }
-    saved.frequency[saved.count++] = frequency;
-    return custom_data_write(SAVED_DATA_TYPE, (const uint8_t *)&saved, sizeof(saved));
+    skip_list.frequency[skip_list.count++] = frequency;
+    return custom_data_write(CUSTOM_DATA_TYPE_SKIP_LIST, (const uint8_t *)&skip_list, sizeof(skip_list));
 }
 
-int scan_saved_count(void)
+int scan_skip_count(void)
 {
-    saved_load();
-    return (int)saved.count;
+    load_skip_list();
+    return (int)skip_list.count;
 }
 
-uint32_t scan_saved_frequency(int index)
+uint32_t scan_skip_frequency(int index)
 {
-    saved_load();
-    return ((index >= 0) && ((uint32_t)index < saved.count)) ? saved.frequency[index] : 0;
+    load_skip_list();
+    return ((index >= 0) && ((uint32_t)index < skip_list.count)) ? skip_list.frequency[index] : 0;
 }
 
-void scan_saved_remove(int index)
+void scan_skip_remove(int index)
 {
-    saved_load();
-    if ((index >= 0) && ((uint32_t)index < saved.count)) {
-        for (uint32_t i = (uint32_t)index + 1; i < saved.count; i++) {
-            saved.frequency[i - 1] = saved.frequency[i];
+    load_skip_list();
+    if ((index >= 0) && ((uint32_t)index < skip_list.count)) {
+        for (uint32_t i = (uint32_t)index + 1; i < skip_list.count; i++) {
+            skip_list.frequency[i - 1] = skip_list.frequency[i];
         }
-        saved.frequency[--saved.count] = 0;
-        (void)custom_data_write(SAVED_DATA_TYPE, (const uint8_t *)&saved, sizeof(saved));
+        skip_list.frequency[--skip_list.count] = 0;
+        (void)custom_data_write(CUSTOM_DATA_TYPE_SKIP_LIST, (const uint8_t *)&skip_list, sizeof(skip_list));
     }
 }
 
-void scan_saved_clear(void)
+void scan_skip_clear(void)
 {
-    saved_load();
-    if (saved.count) {
-        memset(&saved, 0, sizeof(saved));
-        (void)custom_data_write(SAVED_DATA_TYPE, (const uint8_t *)&saved, sizeof(saved));
+    load_skip_list();
+    if (skip_list.count) {
+        memset(&skip_list, 0, sizeof(skip_list));
+        (void)custom_data_write(CUSTOM_DATA_TYPE_SKIP_LIST, (const uint8_t *)&skip_list, sizeof(skip_list));
     }
 }

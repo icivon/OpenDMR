@@ -33,7 +33,7 @@
  *
  *   rotary, LEFT / RIGHT: 100 kHz steps; # / *: seek up / down; digits: a frequency (999 is 99.9 MHz, 1071 107.1 MHz);
  *   left key: squelch on / off (muted when the receiver finds no station); right key, SK1 or PTT: back (the receiver
- *   off). The frequency and the squelch are saved (custom data block 0x44540003; the main firmware kept them until
+ *   off). The frequency and the squelch are saved (CUSTOM_DATA_TYPE_FM_STATE; the main firmware kept them until
  *   power off only) when the screen is left and at power off. So is "playing": switched off on this screen, the
  *   radio starts on it again (fm_radio_was_playing()).
  *
@@ -85,8 +85,7 @@
 #define SIGNAL_READING     76 // width of the reading
 #define SIGNAL_GAP         3
 
-#define SAVED_DATA_TYPE 0x44540003 // a custom data block of this firmware ("DT", 3)
-#define SAVED_VERSION   1
+#define FM_STATE_VERSION 1
 
 static uint16_t frequency = 999; // 100 kHz units
 static bool squelch = false;
@@ -111,7 +110,8 @@ static void load(void)
         return;
     }
     saved_read = true;
-    if (custom_data_read(SAVED_DATA_TYPE, (uint8_t *)&saved, sizeof(saved)) && (saved.version == SAVED_VERSION) &&
+    if (custom_data_read(CUSTOM_DATA_TYPE_FM_STATE, (uint8_t *)&saved, sizeof(saved)) &&
+        (saved.version == FM_STATE_VERSION) &&
         (saved.frequency >= FM_BROADCAST_FREQ_MIN) && (saved.frequency <= FM_BROADCAST_FREQ_MAX)) {
         frequency = saved.frequency;
         squelch = (saved.squelch != 0);
@@ -120,7 +120,7 @@ static void load(void)
 
 static bool unsaved(void)
 {
-    return (saved.version != SAVED_VERSION) || (saved.frequency != frequency) || ((saved.squelch != 0) != squelch) ||
+    return (saved.version != FM_STATE_VERSION) || (saved.frequency != frequency) || ((saved.squelch != 0) != squelch) ||
            ((saved.playing != 0) != playing);
 }
 
@@ -129,17 +129,17 @@ static void save(void)
     if (!unsaved()) {
         return;
     }
-    saved.version = SAVED_VERSION;
+    saved.version = FM_STATE_VERSION;
     saved.frequency = frequency;
     saved.squelch = squelch;
     saved.playing = playing;
-    custom_data_write(SAVED_DATA_TYPE, (const uint8_t *)&saved, sizeof(saved));
+    custom_data_write(CUSTOM_DATA_TYPE_FM_STATE, (const uint8_t *)&saved, sizeof(saved));
 }
 
 bool fm_radio_was_playing(void)
 {
     load();
-    return (saved.version == SAVED_VERSION) && (saved.playing != 0);
+    return (saved.version == FM_STATE_VERSION) && (saved.playing != 0);
 }
 static char digits[DIGITS_MAX + 1];
 static int digit_count = 0;

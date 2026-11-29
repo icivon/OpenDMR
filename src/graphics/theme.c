@@ -53,7 +53,6 @@
 // Text on these is drawn without anti-aliasing (its edges would take the greys made for the background)
 #define SOLID_BACKGROUNDS ((1U << THEME_COLOUR_ACCENT) | (1U << THEME_COLOUR_RX) | (1U << THEME_COLOUR_TX) |                            (1U << THEME_COLOUR_WARNING))
 
-#define USER_DATA_TYPE 0x44540007 // a custom data block of this firmware ("DT", 7)
 #define USER_VERSION   1
 #define USER_HEADER    4
 #define USER_ENTRIES   14 // the 6 built-in ones and THEME_ID_USERS
@@ -81,7 +80,7 @@ static uint8_t user_flags[USER_ENTRIES];
 static void user_load(void)
 {
     uint32_t length = 0;
-    uint32_t address = custom_data_find(USER_DATA_TYPE, &length);
+    uint32_t address = custom_data_find(CUSTOM_DATA_TYPE_THEMES, &length);
     uint8_t header[USER_HEADER];
 
     user_address = 0;

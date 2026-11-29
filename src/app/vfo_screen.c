@@ -472,7 +472,7 @@ int vfo_screen_scanning(void)
 // Skipped with * (nuisance delete, scan_skipped_frequencies): until cleared in the quick menu or power off
 static bool scan_skipped(uint32_t frequency)
 {
-    return scan_skipped_has(&scan_skipped_frequencies, frequency) || scan_saved_has(frequency);
+    return scan_skipped_has(&scan_skipped_frequencies, frequency) || scan_skip_has(frequency);
 }
 
 // One VFO step on in the scan direction, round within the limits (skipped frequencies left out); 0: none left
@@ -812,7 +812,7 @@ static bool handle_event(const ui_event_t *ev)
                     (void)keymap_action(ev, KEYMAP_SCREEN_VFO);
                     return true;
                 case SCAN_KEY_SKIP_SAVED:
-                    ui_key_beep(scan_saved_add(vfo()->rx_freq) ? SOUND_ACK : SOUND_ERROR);
+                    ui_key_beep(scan_skip_add(vfo()->rx_freq) ? SOUND_ACK : SOUND_ERROR);
                     // fall through
                 case SCAN_KEY_USED:
                 case SCAN_KEY_STOPPED:
@@ -1047,8 +1047,8 @@ static void draw(void)
                  (unsigned long)((low % 100000) / 100), (unsigned long)(high / 100000),
                  (unsigned long)((high % 100000) / 100));
         draw_info_line(TX_Y + 10, text(TEXT_SCAN), buffer);
-        if (scan_skipped_frequencies.count + scan_saved_count()) { // nuisance delete: how many are left out
-            snprintf(buffer, sizeof(buffer), "%u", (unsigned)(scan_skipped_frequencies.count + scan_saved_count()));
+        if (scan_skipped_frequencies.count + scan_skip_count()) { // nuisance delete: how many are left out
+            snprintf(buffer, sizeof(buffer), "%u", (unsigned)(scan_skipped_frequencies.count + scan_skip_count()));
             draw_info_line(TX_Y + 34, text(TEXT_SCAN_SKIPPED), buffer);
         }
     } else {

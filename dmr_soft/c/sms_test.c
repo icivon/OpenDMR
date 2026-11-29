@@ -164,6 +164,17 @@ int main(void)
     check(!dmr_sms_build(&tx, DMR_SMS_MOTOROLA, 1, 2, false, longest, 0, true), "141 refused");
     check(dmr_sms_units("a\xe4\xb8\xad\xf0\x9f\x98\x80") == 4, "UTF-16 units: a 中 😀 = 4");
 
+    // 7. a UTF-8 text (DD 0x12) read up to its length: one block, 8 octets of data ending in the lead octet C3, then
+    // their CRC-32 B9 BB DB CA, whose B9 must not complete it; with a length of 9, a character ending there is whole
+    unhex("61 62 63 64 65 20 23 c3 b9 bb db ca", got);
+    p = (dmr_data_rx_t){.dpf = DMR_DPF_DEFINED, .sap = DMR_SAP_SHORT_DATA, .data = got, .length = 8};
+    p.head[8] = (uint8_t)(0x12 << 2);
+    check(dmr_sms_decode(&p, &rx) && !strcmp(rx.text, "abcde #\xc3\x83"), "UTF-8 cut short: the lead octet as Latin-1");
+    printf("  text \"%s\"\n", rx.text);
+    p.length = 9;
+    check(dmr_sms_decode(&p, &rx) && !strcmp(rx.text, "abcde #\xc3\xb9"), "UTF-8 character ending at the length");
+    printf("  text \"%s\"\n", rx.text);
+
     printf("%s\n", failures ? "FAILED" : "all passed");
     return failures != 0;
 }

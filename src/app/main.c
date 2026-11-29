@@ -32,6 +32,7 @@
  */
 
 #include <stdio.h>
+#include "debug_log.h"
 #include "keymap.h"
 #include "quick_keys.h"
 #include "config_snapshot.h"
@@ -101,6 +102,7 @@ int main(void)
     leds_init();
 
     flash_init();
+    debug_log_init();
     security_load();
     extra_options_load();
     sms_init();
@@ -128,6 +130,7 @@ int main(void)
 
     systick_init(configTICK_RATE_HZ);
     systime_init();
+    debug_log_start(); // the version, the clock, the last reset into the debug log
     hotspot_init();
     debug_app_command = test_link_command; // the test interface (tools/debug/radio.py)
     cable_link_init();

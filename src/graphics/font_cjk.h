@@ -37,7 +37,7 @@
 // addresses, after the language slots (language.h), below the OpenGD77 window and free in the stock layout too.
 #define FONT_DIRECTORY_ADDRESS 0x2A0000
 #define FONT_FLASH_ADDRESS     0x2A1000
-#define FONT_FLASH_END         0x630000
+#define FONT_FLASH_END         0x68C000 // to the debug area (rx_capture.h RX_CAPTURE_BASE): 3.92 MB of fonts
 
 typedef struct {
     uint32_t bitmap; // flash address of the compressed bitmap
@@ -48,9 +48,9 @@ typedef struct {
     uint8_t advance;
 } font_cjk_glyph_t;
 
-// Glyph of code for a built-in font with that line height (the large size for the large lines, else the small one),
-// from the preferred font file first
-bool font_cjk_get_glyph(uint32_t code, uint8_t line_height, font_cjk_glyph_t *glyph);
+// Glyph of code for a built-in font with that ascent (the largest size not over the font's: 32 px for the 32 px bold
+// names, 24 px for 24 px, 17 px for the smaller ones), from the preferred font file first
+bool font_cjk_get_glyph(uint32_t code, uint8_t ascent, font_cjk_glyph_t *glyph);
 // Draws it with its baseline at y (LCD pixels)
 void font_cjk_draw_glyph(int32_t x, int32_t baseline, const font_cjk_glyph_t *glyph, uint16_t colour);
 // Unicode of a GB2312 character (names in the codeplug), 0 when unknown or without a font file with the table

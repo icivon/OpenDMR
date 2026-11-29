@@ -38,6 +38,7 @@
 
 #include <string.h>
 #include "mdc1200.h"
+#include "crc.h"
 
 #define DATA_SIZE     7 // op, arg, ID x 2, CRC x 2, 0
 #define CODED_SIZE    (2 * DATA_SIZE)
@@ -46,19 +47,6 @@
 
 static const uint8_t preamble[3] = {0x00, 0x00, 0x00};
 static const uint8_t sync[5] = {0x07, 0x09, 0x2A, 0x44, 0x6F};
-
-static uint16_t crc(const uint8_t *data, int length)
-{
-    uint16_t value = 0;
-
-    for (int i = 0; i < length; i++) {
-        value ^= data[i];
-        for (int k = 0; k < 8; k++) {
-            value = (value & 1) ? ((value >> 1) ^ 0x8408) : (value >> 1);
-        }
-    }
-    return value ^ 0xFFFF;
-}
 
 // The data (bit 0 first) through the coder: bit n + n-2 + n-5 + n-6, after the data
 static void add_code(uint8_t data[CODED_SIZE])
@@ -131,7 +119,7 @@ void mdc1200_encode(uint8_t packet[MDC1200_PACKET_SIZE], uint8_t op, uint8_t arg
     data[1] = arg;
     data[2] = (uint8_t)(unit_id >> 8);
     data[3] = (uint8_t)unit_id;
-    check = crc(data, 4);
+    check = crc16(&CRC16_MDC1200, data, 4);
     data[4] = (uint8_t)check;
     data[5] = (uint8_t)(check >> 8);
     data[6] = 0;

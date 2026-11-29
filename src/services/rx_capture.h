@@ -31,13 +31,11 @@
 
 #include <stdint.h>
 
-// Debug: every AMBE frame the decoder gets, written to the data flash (RX_CAPTURE_BASE, a ring of RX_CAPTURE_SECTORS
-// 4 KB sectors, below the window; erased on the two DM-32s checked, it may hold stock data on others: back up the data
-// flash first) for tools/debug/rx_capture.py. 16 bytes a frame:
-// seq (3, LE, continued after a restart), the low 16 bits of the tick in ms (2, LE), the 9 AMBE bytes, the decoder's
+// Debug: every AMBE frame the decoder gets, written to the data flash in sectors of the debug area (debug_log.h, kind
+// 'C', shared with the debug log) for tools/debug/rx_capture.py. After the sector's head, 16 bytes a frame:
+// seq (3, LE, from 0 at the start), the low 16 bits of the tick in ms (2, LE), the 9 AMBE bytes, the decoder's
 // kind ('V' voice, 'R' repeated, 'E' erasure, 'T' tone, 'M' muted: ambe_dec_frame()), the call number (1).
-#define RX_CAPTURE_BASE    0x68C000
-#define RX_CAPTURE_SECTORS 80 // to 0x6DC000: 20480 frames, 6.8 minutes of voice
+// 255 frames a sector, 80 sectors: about 6.8 minutes of voice
 
 // Built only with make RX_CAPTURE=1 (Makefile); otherwise these do nothing
 #ifdef RX_CAPTURE

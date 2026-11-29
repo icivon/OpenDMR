@@ -40,14 +40,13 @@
 #include <string.h>
 #include "flash.h"
 #include "settings.h"
+#include "crc.h"
 #include "custom_data.h"
 #include "font_cjk.h"
 #include "text.h"
 #include "language.h"
 
-#define CHOICE_DATA_TYPE     0x44540008 // a custom data block of this firmware ("DT", 8): the language code
 #define CHOICE_VERSION       1
-#define OLD_DATA_TYPE        0x44540004 // "DT" 4: the language number of the firmware before language files
 #define OLD_VERSION          1
 #define SLOT_MAGIC           "DM32LANG"
 #define SLOT_HEADER_SIZE     92
@@ -83,19 +82,6 @@ static uint32_t get_le32(const uint8_t *p)
     return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24);
 }
 
-static uint32_t crc32(const uint8_t *data, uint32_t length)
-{
-    uint32_t crc = 0xFFFFFFFF;
-
-    for (uint32_t i = 0; i < length; i++) {
-        crc ^= data[i];
-        for (int bit = 0; bit < 8; bit++) {
-            crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
-        }
-    }
-    return ~crc;
-}
-
 // A text field of the slot header, NUL terminated
 static void copy_field(char *to, const uint8_t *from, uint32_t size)
 {
@@ -114,7 +100,7 @@ static bool read_slot(uint8_t slot)
     }
     length = get_le32(&slot_data[8]);
     return (length >= SLOT_HEADER_SIZE) && (length <= LANGUAGE_SLOT_SIZE) &&
-           (crc32(&slot_data[16], length - 16) == get_le32(&slot_data[12]));
+           (crc32(&CRC32_IEEE, &slot_data[16], length - 16) == get_le32(&slot_data[12]));
 }
 
 // The installed languages, in slot order; a code seen twice is taken once
@@ -249,11 +235,11 @@ void language_load(void)
     const char *code = "en";
 
     scan();
-    if (custom_data_read(CHOICE_DATA_TYPE, (uint8_t *)&choice, sizeof(choice)) &&
+    if (custom_data_read(CUSTOM_DATA_TYPE_LANGUAGE, (uint8_t *)&choice, sizeof(choice)) &&
         (choice.version == CHOICE_VERSION)) {
         choice.code[LANGUAGE_CODE_SIZE - 1] = '\0';
         code = choice.code;
-    } else if (custom_data_read(OLD_DATA_TYPE, old, sizeof(old)) && (old[0] == OLD_VERSION)) {
+    } else if (custom_data_read(CUSTOM_DATA_TYPE_LANGUAGE_NUMBER, old, sizeof(old)) && (old[0] == OLD_VERSION)) {
         code = (old[1] == 1) ? "zh" : ((old[1] == 2) ? "es" : "en");
     } else if (settings_valid() && ((settings.bitfield_options & SETTINGS_BIT_SECONDARY_LANGUAGE) != 0)) {
         code = "zh";
@@ -288,16 +274,16 @@ void language_set(uint8_t index)
     // Chinese still sets bit 19, and "DT" 4 follows when it is there, so other CPS see what they saw before
     settings_set_option(SETTINGS_BIT_SECONDARY_LANGUAGE, strcmp(language_code(index), "zh") == 0);
     settings_changed();
-    if (custom_data_find(OLD_DATA_TYPE, NULL) != 0) {
+    if (custom_data_find(CUSTOM_DATA_TYPE_LANGUAGE_NUMBER, NULL) != 0) {
         uint8_t old[2] = {OLD_VERSION, 0};
 
         old[1] = (strcmp(language_code(index), "zh") == 0) ? 1 : ((strcmp(language_code(index), "es") == 0) ? 2 : 0);
-        (void)custom_data_write(OLD_DATA_TYPE, old, sizeof(old));
+        (void)custom_data_write(CUSTOM_DATA_TYPE_LANGUAGE_NUMBER, old, sizeof(old));
     }
     memset(&choice, 0, sizeof(choice));
     choice.version = CHOICE_VERSION;
     strncpy(choice.code, language_code(index), LANGUAGE_CODE_SIZE - 1);
-    (void)custom_data_write(CHOICE_DATA_TYPE, (const uint8_t *)&choice, sizeof(choice));
+    (void)custom_data_write(CUSTOM_DATA_TYPE_LANGUAGE, (const uint8_t *)&choice, sizeof(choice));
 }
 
 const char *language_code(uint8_t index)

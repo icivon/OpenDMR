@@ -48,6 +48,7 @@
 #include <string.h>
 
 #include "ysf_core.h"
+#include "crc.h"
 #include "ambe.h"
 #include "p25_fec.h"
 
@@ -80,18 +81,6 @@ static void put_bit(uint8_t *dib, int pos, int b)
 {
     uint8_t m = (uint8_t)(1U << (1 - (pos & 1)));
     dib[pos >> 1] = (uint8_t)(b ? (dib[pos >> 1] | m) : (dib[pos >> 1] & ~m));
-}
-
-static uint16_t crc16(const uint8_t *d, int n)
-{
-    uint16_t c = 0;
-    for (int i = 0; i < n; i++) {
-        c ^= (uint16_t)(d[i] << 8);
-        for (int k = 0; k < 8; k++) {
-            c = (c & 0x8000) ? (uint16_t)((c << 1) ^ 0x1021) : (uint16_t)(c << 1);
-        }
-    }
-    return (uint16_t)~c;
 }
 
 /* ---- the convolutional code with the interleave: message bits (one a byte) <-> coded bits on the air ---- */
@@ -218,7 +207,7 @@ static void fich_put(const ysf_fich_t *f, uint8_t *frame)
 {
     uint8_t d[6];
     ysf_fich_pack(f, d);
-    uint16_t c = crc16(d, 4);
+    uint16_t c = crc16(&CRC16_DMR, d, 4);
     d[4] = (uint8_t)(c >> 8);
     d[5] = (uint8_t)c;
     for (int k = 0; k < 4; k++) { // 12 bits each: byte 0 + high nibble of 1, low nibble of 1 + byte 2, ...
@@ -255,7 +244,7 @@ static bool fich_get(const uint8_t *frame, ysf_fich_t *f, uint8_t *metric)
     }
     uint8_t d[6] = {(uint8_t)(v[0] >> 4), (uint8_t)((v[0] << 4) | (v[1] >> 8)), (uint8_t)v[1],
                     (uint8_t)(v[2] >> 4), (uint8_t)((v[2] << 4) | (v[3] >> 8)), (uint8_t)v[3]};
-    if (crc16(d, 4) != (uint16_t)((d[4] << 8) | d[5])) {
+    if (crc16(&CRC16_DMR, d, 4) != (uint16_t)((d[4] << 8) | d[5])) {
         return false;
     }
     ysf_fich_unpack(d, f);
@@ -278,7 +267,7 @@ static void dch_put(const uint8_t *data, int n, int second, uint8_t *frame)
     for (int i = 0; i < n; i++) {
         wd[i] = data[i] ^ WHITE[i];
     }
-    uint16_t c = crc16(wd, n);
+    uint16_t c = crc16(&CRC16_DMR, wd, n);
     wd[n] = (uint8_t)(c >> 8);
     wd[n + 1] = (uint8_t)c;
     bytes_to_msg(wd, n + 2);
@@ -296,7 +285,7 @@ static bool dch_get(const uint8_t *frame, int n, int second, uint8_t *data)
     unconv_il(8 * n + 16, (n == 10) ? 5 : 9);
     uint8_t wd[22];
     msg_to_bytes(wd, n + 2);
-    if (crc16(wd, n) != (uint16_t)((wd[n] << 8) | wd[n + 1])) {
+    if (crc16(&CRC16_DMR, wd, n) != (uint16_t)((wd[n] << 8) | wd[n + 1])) {
         return false;
     }
     for (int i = 0; i < n; i++) {

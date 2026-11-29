@@ -21,6 +21,7 @@ FONTS = [
     ('font_roboto17_bold', 17, 'Bold', ['--latin-ext']),
     ('font_roboto20', 20, 'Regular', ['--latin-ext']),
     ('font_roboto22', 22, 'Regular', ['--latin-ext']),
+    ('font_roboto24_bold', 24, 'Bold', ['--latin-ext']),  # dual watch: a path's channel name
     ('font_roboto32_bold', 32, 'Bold', ['--latin-ext']),
     ('font_roboto44_bold', 44, 'Bold', []),  # ASCII only: times, frequencies, callsigns (qso_panel.c: 32 px otherwise)
     ('font_roboto42_bold', 42, 'Bold', ['--chars', '0123456789. ']),

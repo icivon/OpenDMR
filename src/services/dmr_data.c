@@ -36,6 +36,7 @@
 
 #include "dmr_l2.h"
 #include "dmr_data.h"
+#include "crc.h"
 
 #define CSBK_PREAMBLE 0x3D // CSBKO of the preamble CSBK (ETSI TS 102 361-2 7.2.17)
 #define IP_UDP        17
@@ -170,15 +171,13 @@ static bool packet(dmr_data_tx_t *tx, int preambles, bool group, uint32_t dst, u
         tx->burst[first + i / DMR_DATA_BLOCK].payload[i % DMR_DATA_BLOCK] = data[i];
     }
     int n = length + pad;
-    uint32_t crc = 0;
+    uint32_t crc = CRC32_DMR.start;
     for (int i = 0; i < ((n + 1) & ~1); i++) {
         int k = i ^ 1;
         uint8_t b = (k < n) ? tx->burst[first + k / DMR_DATA_BLOCK].payload[k % DMR_DATA_BLOCK] : 0;
-        crc ^= (uint32_t)b << 24;
-        for (int bit = 0; bit < 8; bit++) {
-            crc = (crc & 0x80000000UL) ? ((crc << 1) ^ 0x04C11DB7UL) : (crc << 1);
-        }
+        crc = crc32_add(&CRC32_DMR, crc, &b, 1);
     }
+    crc ^= CRC32_DMR.xor_out;
     for (int i = 0; i < 4; i++) {
         tx->burst[first + (n + i) / DMR_DATA_BLOCK].payload[(n + i) % DMR_DATA_BLOCK] = (uint8_t)(crc >> (8 * i));
     }

@@ -84,7 +84,7 @@ bool font_has_char(const font_t *font, uint32_t code)
 {
     font_cjk_glyph_t ext;
 
-    return ((get_glyph(font, code) != NULL) || ((code >= 0x80) && font_cjk_get_glyph(code, font->line_height, &ext)));
+    return ((get_glyph(font, code) != NULL) || ((code >= 0x80) && font_cjk_get_glyph(code, font->ascent, &ext)));
 }
 
 bool font_has_text(const font_t *font, const char *text)
@@ -109,7 +109,7 @@ static int32_t char_advance(const font_t *font, uint32_t code)
         return glyph->advance;
     }
 
-    if ((code >= 0x80) && font_cjk_get_glyph(code, font->line_height, &ext)) {
+    if ((code >= 0x80) && font_cjk_get_glyph(code, font->ascent, &ext)) {
         return ext.advance;
     }
 
@@ -143,7 +143,7 @@ int32_t RAM_CODE font_draw_char(int32_t x, int32_t y, uint32_t code, const font_
     if (glyph == NULL) {
         font_cjk_glyph_t ext;
 
-        if ((code >= 0x80) && font_cjk_get_glyph(code, font->line_height, &ext)) {
+        if ((code >= 0x80) && font_cjk_get_glyph(code, font->ascent, &ext)) {
             font_cjk_draw_glyph(x, y + font->ascent, &ext, colour);
             return ext.advance;
         }

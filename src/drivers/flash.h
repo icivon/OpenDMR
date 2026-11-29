@@ -47,6 +47,9 @@ uint64_t flash_unique_id(void); // the chip's own ID, set at the factory: this r
 
 bool flash_read_raw(uint32_t address, uint8_t *data, uint32_t length);
 bool flash_write_sector_raw(uint32_t address, const uint8_t *data); // a whole 4 KB sector
+// For a log (debug_ring.c): a sector erased; bytes programmed within one 256-byte page onto erased ones, no erase
+bool flash_erase_sector_raw(uint32_t address);
+bool flash_program_raw(uint32_t address, const uint8_t *data, uint32_t length);
 
 // In the window. A write only erases a sector whose data change; between flash_batch_start() and flash_batch_end(),
 // the writes to one sector are programmed once.

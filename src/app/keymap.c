@@ -39,7 +39,6 @@
 #include "custom_data.h"
 #include "keymap.h"
 
-#define KEYMAP_DATA_TYPE 0x44540002 // a custom data block of this firmware ("DT", 2)
 #define KEYMAP_VERSION   10 // 2: KEYMAP_FM_RADIO, 3: KEYMAP_SCAN, 4: KEYMAP_SCAN_DOWN, 5: the APRS keys, 7: SK1 + 3,
                             // 8: KEYMAP_LOCK, 9: KEYMAP_LOCK on SK1 held (SK2 held is a modifier: "Delete", "Close"),
                             // 10: KEYMAP_LOCK on SK1 + #, KEYMAP_UNLOCK, no side key held alone
@@ -108,7 +107,7 @@ void keymap_defaults(void)
 
 void keymap_load(void)
 {
-    if (!custom_data_read(KEYMAP_DATA_TYPE, (uint8_t *)&stored, sizeof(stored))) {
+    if (!custom_data_read(CUSTOM_DATA_TYPE_KEYMAP, (uint8_t *)&stored, sizeof(stored))) {
         keymap_defaults();
         return;
     }
@@ -165,7 +164,7 @@ void keymap_load(void)
 
 bool keymap_save(void)
 {
-    return custom_data_write(KEYMAP_DATA_TYPE, (const uint8_t *)&stored, sizeof(stored));
+    return custom_data_write(CUSTOM_DATA_TYPE_KEYMAP, (const uint8_t *)&stored, sizeof(stored));
 }
 
 static keymap_action_t find(uint8_t key, uint8_t modifiers, bool long_press, uint8_t screen)

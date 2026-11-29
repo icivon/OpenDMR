@@ -47,6 +47,7 @@
 #include <string.h>
 
 #include "m17_core.h"
+#include "crc.h"
 
 #define LSF_SYNC    0x55F7
 #define STREAM_SYNC 0xFF5D
@@ -116,18 +117,6 @@ static bool golay_decode(uint32_t cw, uint16_t *data)
         }
     }
     return false;
-}
-
-static uint16_t crc16(const uint8_t *data, unsigned n)
-{
-    uint16_t crc = 0xFFFF;
-    for (unsigned i = 0; i < n; i++) {
-        crc ^= (uint16_t)(data[i] << 8);
-        for (int b = 0; b < 8; b++) {
-            crc = (uint16_t)((crc << 1) ^ ((crc & 0x8000) ? 0x5935 : 0));
-        }
-    }
-    return crc;
 }
 
 // coded bit k of the frame (the interleaver and the randomizer undone) as a soft value: > 0 a 0, < 0 a 1, the
@@ -291,7 +280,7 @@ static m17_rx_event_t frame(m17_rx *r)
     if (r->kind == 1) {
         uint8_t lsf[M17_LSF_BYTES];
         r->metric = viterbi(r->payload, 0, lsf, 240, P1, &r->soft_metric);
-        if (crc16(lsf, sizeof(lsf)) != 0) {
+        if (crc16(&CRC16_M17, lsf, sizeof(lsf)) != 0) {
             r->lsf_bad++;
             return M17_RX_NONE;
         }
@@ -325,7 +314,7 @@ static m17_rx_event_t frame(m17_rx *r)
         if (ok) {
             memcpy(&r->packet[r->packet_len], d, n);
             r->packet_len = (uint16_t)(r->packet_len + n);
-            ok = (r->packet_len >= 3) && (crc16(r->packet, r->packet_len) == 0);
+            ok = (r->packet_len >= 3) && (crc16(&CRC16_M17, r->packet, r->packet_len) == 0);
         }
         m17_rx_reset(r); // the EoT next
         if (!ok) {
@@ -353,7 +342,7 @@ static m17_rx_event_t frame(m17_rx *r)
     memcpy(r->stream, data + 2, M17_STREAM_BYTES);
     uint8_t had = r->lich_got;
     lich(r);
-    if ((r->lich_got == 0x3F) && (had != 0x3F) && (crc16(r->lich_lsf, M17_LSF_BYTES) == 0)) {
+    if ((r->lich_got == 0x3F) && (had != 0x3F) && (crc16(&CRC16_M17, r->lich_lsf, M17_LSF_BYTES) == 0)) {
         memcpy(r->lsf, r->lich_lsf, M17_LSF_BYTES);
         r->lsf_valid = true;
     }
@@ -521,7 +510,7 @@ void m17_lsf_make(uint8_t lsf[M17_LSF_BYTES], const char *dst, const char *src, 
     // TYPE: stream, voice (3200), not encrypted, META none (text, control byte 0), the CAN in bits 7 - 10
     lsf[12] = (uint8_t)((can >> 1) & 0x07);
     lsf[13] = (uint8_t)(0x05 | ((can & 1) << 7));
-    uint16_t crc = crc16(lsf, M17_LSF_BYTES - 2);
+    uint16_t crc = crc16(&CRC16_M17, lsf, M17_LSF_BYTES - 2);
     lsf[28] = (uint8_t)(crc >> 8);
     lsf[29] = (uint8_t)crc;
 }
@@ -530,7 +519,7 @@ void m17_lsf_make_packet(uint8_t lsf[M17_LSF_BYTES], const char *dst, const char
 {
     m17_lsf_make(lsf, dst, src, can);
     lsf[13] &= 0x80; // TYPE (v2): packet (P/S 0), data type and encryption none, the CAN kept
-    uint16_t crc = crc16(lsf, M17_LSF_BYTES - 2);
+    uint16_t crc = crc16(&CRC16_M17, lsf, M17_LSF_BYTES - 2);
     lsf[28] = (uint8_t)(crc >> 8);
     lsf[29] = (uint8_t)crc;
 }
@@ -544,7 +533,7 @@ int m17_packet_sms(const char *text, uint8_t *out, int max)
     out[0] = M17_PACKET_SMS;
     memcpy(&out[1], text, (size_t)n);
     out[1 + n] = 0;
-    uint16_t crc = crc16(out, (unsigned)(n + 2));
+    uint16_t crc = crc16(&CRC16_M17, out, (unsigned)(n + 2));
     out[n + 2] = (uint8_t)(crc >> 8);
     out[n + 3] = (uint8_t)crc;
     return n + 4;

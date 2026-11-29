@@ -46,7 +46,7 @@
 #define FILE_HEADER     64
 #define NAME_SIZE       8
 #define RECORD_SIZE     8
-#define LARGE_LINE      30 // built-in fonts with lines at least this high use the large size
+#define SIZE_OVER_ASCENT 2 // a built-in font's pixel size, about: its ascent + this (32 px bold: 30, 24 px: 23)
 #define CACHE_SIZE      16
 
 typedef struct {
@@ -255,21 +255,19 @@ static bool lookup(uint8_t font, uint16_t code, font_cjk_glyph_t *glyph)
     return entry->found;
 }
 
-// The glyph in one file: the size that suits the line first (the largest that fits a large line, the smallest for
-// the others), then its other sizes
-static bool file_glyph(const font_file_t *f, uint16_t code, uint8_t line_height, font_cjk_glyph_t *glyph)
+// The glyph in one file: the size that suits the built-in font first (the largest not over its size; none: the
+// smallest), then its other sizes. A file without a size (an older one without 24 px): the next smaller one
+static bool file_glyph(const font_file_t *f, uint16_t code, uint8_t ascent, font_cjk_glyph_t *glyph)
 {
+    int limit = ascent + SIZE_OVER_ASCENT;
     int best = -1;
 
     for (int i = f->first_font; i < (f->first_font + f->font_count); i++) {
-        if (best < 0) {
-            best = i;
-        } else if (line_height >= LARGE_LINE) {
-            if (((fonts[i].size + 6) <= line_height) &&
-                (((fonts[best].size + 6) > line_height) || (fonts[i].size > fonts[best].size))) {
-                best = i;
-            }
-        } else if (fonts[i].size < fonts[best].size) {
+        bool fits = (fonts[i].size <= limit);
+        bool best_fits = (best >= 0) && (fonts[best].size <= limit);
+
+        if ((best < 0) || (fits && (!best_fits || (fonts[i].size > fonts[best].size))) ||
+            (!fits && !best_fits && (fonts[i].size < fonts[best].size))) {
             best = i;
         }
     }
@@ -287,18 +285,18 @@ static bool file_glyph(const font_file_t *f, uint16_t code, uint8_t line_height,
     return false;
 }
 
-bool font_cjk_get_glyph(uint32_t code, uint8_t line_height, font_cjk_glyph_t *glyph)
+bool font_cjk_get_glyph(uint32_t code, uint8_t ascent, font_cjk_glyph_t *glyph)
 {
     if ((code > 0xFFFF) || !read_directory()) {
         return false;
     }
 
     // The current language's font first: Chinese and Japanese draw the same Han code points differently
-    if ((preferred >= 0) && file_glyph(&files[preferred], (uint16_t)code, line_height, glyph)) {
+    if ((preferred >= 0) && file_glyph(&files[preferred], (uint16_t)code, ascent, glyph)) {
         return true;
     }
     for (int i = 0; i < file_count; i++) {
-        if ((i != preferred) && file_glyph(&files[i], (uint16_t)code, line_height, glyph)) {
+        if ((i != preferred) && file_glyph(&files[i], (uint16_t)code, ascent, glyph)) {
             return true;
         }
     }

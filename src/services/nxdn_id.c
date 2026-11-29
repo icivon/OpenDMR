@@ -35,8 +35,7 @@
 #include "custom_data.h"
 #include "nxdn_id.h"
 
-#define NXDN_ID_DATA_TYPE 0x44540006 // a custom data block of this firmware ("DT", 6)
-#define NXDN_ID_VERSION   1
+#define NXDN_ID_VERSION 1
 
 typedef struct {
     uint8_t version;
@@ -48,7 +47,7 @@ uint16_t nxdn_id_stored(void)
 {
     stored_t s;
 
-    if (!custom_data_read(NXDN_ID_DATA_TYPE, (uint8_t *)&s, sizeof(s)) || (s.version != NXDN_ID_VERSION)) {
+    if (!custom_data_read(CUSTOM_DATA_TYPE_NXDN_ID, (uint8_t *)&s, sizeof(s)) || (s.version != NXDN_ID_VERSION)) {
         return 0;
     }
     return (uint16_t)(s.id[0] | (s.id[1] << 8));
@@ -65,5 +64,5 @@ void nxdn_id_set(uint16_t id)
 {
     stored_t s = {.version = NXDN_ID_VERSION, .zero = 0, .id = {(uint8_t)id, (uint8_t)(id >> 8)}};
 
-    (void)custom_data_write(NXDN_ID_DATA_TYPE, (const uint8_t *)&s, sizeof(s));
+    (void)custom_data_write(CUSTOM_DATA_TYPE_NXDN_ID, (const uint8_t *)&s, sizeof(s));
 }

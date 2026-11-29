@@ -41,7 +41,8 @@ void codeplug_text_name(const char *name, int length, char *out, size_t out_size
 {
     size_t o = 0;
 
-    for (int i = 0; (i < length) && (name[i] != 0) && (name[i] != (char)0xFF) && ((o + 4) < out_size); i++) {
+    // room for a character (up to 3 bytes) and the NUL: 8 hanzi in 25 bytes
+    for (int i = 0; (i < length) && (name[i] != 0) && (name[i] != (char)0xFF) && ((o + 3) < out_size); i++) {
         uint8_t c = (uint8_t)name[i];
         uint16_t u = 0;
 

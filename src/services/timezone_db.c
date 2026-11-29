@@ -1,6 +1,7 @@
 /* OpenDMR automatic timezone lookup. Database format: timezone-data/README.md. */
 #include <stddef.h>
 #include <string.h>
+#include "crc.h"
 #include "timezone_db.h"
 
 #define GRID_SCALE 8
@@ -54,26 +55,13 @@ static uint32_t le32(const uint8_t *p)
     return le16(p) | ((uint32_t)le16(p + 2) << 16);
 }
 
-static uint32_t crc32(const uint8_t *data, uint32_t size)
-{
-    uint32_t crc = UINT32_MAX;
-
-    while (size--) {
-        crc ^= *data++;
-        for (int bit = 0; bit < 8; ++bit) {
-            crc = (crc >> 1) ^ ((crc & 1u) ? 0xEDB88320u : 0);
-        }
-    }
-    return ~crc;
-}
-
 void timezone_db_init(const uint8_t *data, uint32_t size)
 {
     rules = NULL;
     cached_zone = 0;
     if ((size < HEADER_SIZE) || (memcmp(data, "TZDB", 4) != 0) || (le16(data + 4) != 1) ||
         (data[6] != GRID_SCALE) || (data[7] != ROWS_PER_BLOCK) ||
-        (crc32(data + HEADER_SIZE, size - HEADER_SIZE) != le32(data + 24))) {
+        (crc32(&CRC32_IEEE, data + HEADER_SIZE, size - HEADER_SIZE) != le32(data + 24))) {
         return;
     }
 

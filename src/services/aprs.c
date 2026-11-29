@@ -55,6 +55,7 @@
 #include "tones.h"
 #include "aprs.h"
 #include "extra_options.h"
+#include "crc.h"
 
 #define DESTINATION        "APOG77"
 #define NOTICE_SENDING_MS  6000 // the busy channel's wait (2 s) and the frame: the result replaces it
@@ -162,22 +163,12 @@ static void put_bit(bool one)
     ax25.bit++;
 }
 
-static void update_crc(bool bit)
-{
-    uint16_t x = (uint16_t)(ax25.crc ^ bit);
-
-    ax25.crc >>= 1;
-    if (x & 0x01) {
-        ax25.crc ^= 0x8408;
-    }
-}
-
 static void put_char(uint8_t data, bool stuffing)
 {
+    ax25.crc = crc16_add(&CRC16_AX25, ax25.crc, &data, 1);
     for (int i = 0; i < 8; i++) {
         bool bit = (data & 0x01);
 
-        update_crc(bit);
         if (bit) {
             put_bit(ax25.nrzi);
             ax25.stuffing++;
@@ -338,8 +329,9 @@ static void put_payload(const char *lat, const char *lon, const char *course_spe
 
 static void put_crc(void)
 {
-    uint8_t lo = (uint8_t)(ax25.crc ^ 0xFF);
-    uint8_t hi = (uint8_t)((ax25.crc >> 8) ^ 0xFF);
+    uint16_t crc = ax25.crc ^ CRC16_AX25.xor_out;
+    uint8_t lo = (uint8_t)crc;
+    uint8_t hi = (uint8_t)(crc >> 8);
 
     put_char(lo, true);
     put_char(hi, true);
@@ -519,7 +511,7 @@ static uint16_t build_frame(const location_t *previous, const location_t *curren
     }
 
     put_flags(32); // ~213 ms of flags: 16 flags (107 ms) cut the beginning at some receivers (tested on the air)
-    ax25.crc = 0xFFFF; // the CRC over the data only
+    ax25.crc = CRC16_AX25.start; // the CRC over the data only
     put_header(call);
     put_payload(lat_text, lon_text, has_course ? course_speed : NULL);
     put_crc();

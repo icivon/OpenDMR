@@ -31,8 +31,9 @@
  * (tools/debug/fw_update.py; started by the debug request 'D' 'U' "UPD!" of the cable link).
  *
  * Only a loader: the update program itself comes from the PC (tools/debug/updater/updater.c, linked for the area this
- * firmware reports), so it can change without flashing. The loader runs from RAM with the interrupts off, polls the
- * UART and makes no library calls; the radio is already stopped (cable_link.c).
+ * firmware reports), so it can change without flashing. The loader runs from RAM with the interrupts off and polls the
+ * UART; the radio is already stopped (cable_link.c). Nothing has changed the program flash yet (only the update
+ * program does, from RAM, and it never comes back), so the loader may call code there (crc.c).
  *
  * Requests from the PC, big endian, each answered:
  *   'H'                                   -> "UPL1" area(4) size(4) (also sent once at the start)
@@ -43,6 +44,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "hw.h"
+#include "crc.h"
 #include "serial_update.h"
 
 #define LOADER __attribute__((section(".staticcode"), optimize("no-tree-loop-distribute-patterns", "no-jump-tables")))
@@ -107,15 +109,6 @@ static bool LOADER uart_get_word(uint32_t *v)
     return true;
 }
 
-static uint32_t LOADER crc32_add(uint32_t crc, uint8_t byte)
-{
-    crc ^= byte;
-    for (int k = 0; k < 8; k++) {
-        crc = (crc >> 1) ^ (0xEDB88320 & (0 - (crc & 1)));
-    }
-    return crc;
-}
-
 static void LOADER uart_put_word(uint32_t v)
 {
     for (int shift = 24; shift >= 0; shift -= 8) {
@@ -140,7 +133,7 @@ static bool LOADER in_area(uint32_t start, uint32_t end, uint32_t address, uint3
 
 static void LOADER load(uint32_t start, uint32_t end)
 {
-    uint32_t address = 0, length = 0, crc_sent, crc = 0xFFFFFFFF;
+    uint32_t address = 0, length = 0, crc_sent, crc = CRC32_IEEE.start;
     int error = 0;
 
     if (!uart_get_word(&address) || !uart_get_word(&length)) {
@@ -153,16 +146,17 @@ static void LOADER load(uint32_t start, uint32_t end)
         if (c < 0) {
             error = ERR_TIMEOUT;
         } else {
-            crc = crc32_add(crc, c);
+            uint8_t byte = (uint8_t)c;
+            crc = crc32_add(&CRC32_IEEE, crc, &byte, 1);
             if (error == 0) {
-                ((volatile uint8_t *)address)[i] = c;
+                ((volatile uint8_t *)address)[i] = byte;
             }
         }
     }
     if ((error == 0) && !uart_get_word(&crc_sent)) {
         error = ERR_TIMEOUT;
     }
-    if ((error == 0) && (~crc != crc_sent)) {
+    if ((error == 0) && ((crc ^ CRC32_IEEE.xor_out) != crc_sent)) {
         error = ERR_CRC;
     }
     if (error == 0) {

@@ -20,25 +20,18 @@ BASE = 0x68C000
 SECTORS = 80
 SECTOR = 4096
 RECORD = 16
+HEAD = 16  # the debug area's sector head: "ODLG", its number, 'C'
 CHUNK = 1024
+AREA = 11  # the debug area, read only (debug_log.h)
 OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'vocoder', 'data', 'capture')
 
 
-def read_flash(radio, sym, address, length):
-    rd = sym.resolve('flash_read_raw')
-    buf = sym.resolve('rx_capture_read_buffer')
+def read_flash(radio, address, length):
+    """the debug area over the cable ('R' area 11, cable_link.c), CHUNK bytes a request"""
     data = b''
     for a in range(address, address + length, CHUNK):
         n = min(CHUNK, address + length - a)
-        for _ in range(5):
-            try:
-                radio.call(rd, [a, buf, n])
-                data += radio.mem_read(buf, n)
-                break
-            except RuntimeError:
-                pass
-        else:
-            sys.exit('the radio does not answer')
+        data += radio.request(b'R' + bytes([AREA]) + struct.pack('>IH', a, n), b'R', 3 + n)[3:]
     return data
 
 
@@ -53,30 +46,32 @@ def main():
     records = []
     for s in range(SECTORS):
         a = BASE + s * SECTOR
-        if read_flash(radio, sym, a, 3) == b'\xff\xff\xff':
-            continue
-        d = read_flash(radio, sym, a, SECTOR)
-        for i in range(0, SECTOR, RECORD):
+        head = read_flash(radio, a, HEAD)
+        if head[:4] != b'ODLG' or head[8:9] != b'C':
+            continue  # not a capture sector of the debug area (src/services/debug_log.h)
+        number = struct.unpack('<I', head[4:8])[0]
+        d = read_flash(radio, a, SECTOR)
+        for i in range(HEAD, SECTOR, RECORD):
             r = d[i:i + RECORD]
-            if r[:3] == b'\xff\xff\xff':
+            if r[:3] == bytes([0xFF, 0xFF, 0xFF]):
                 continue
-            seq = r[0] | (r[1] << 8) | (r[2] << 16)
             ms = r[3] | (r[4] << 8)
-            records.append((seq, ms, r[5:14], chr(r[14]) if 32 <= r[14] < 127 else '?', r[15]))
+            seq = r[0] | (r[1] << 8) | (r[2] << 16)  # from 0 at each start of the firmware
+            records.append(((number, i), ms, r[5:14], chr(r[14]) if 32 <= r[14] < 127 else '?', r[15], seq))
     # the frames still in RAM (a call going on): the firmware writes them 1 s after the last frame
     records.sort()
     print('%d frames, dropped %d, sectors written %d' % (len(records), radio.value_read(sym.resolve('rx_capture_dropped'), 4),
                                                      radio.value_read(sym.resolve('rx_capture_written'), 4)))
     calls = []
     for rec in records:
-        if not calls or calls[-1][-1][4] != rec[4] or rec[0] != calls[-1][-1][0] + 1:
+        if not calls or calls[-1][-1][4] != rec[4] or rec[5] != ((calls[-1][-1][5] + 1) & 0xFFFFFF):
             calls.append([])
         calls[-1].append(rec)
     if args.last:
         calls = calls[-args.last:]
     os.makedirs(OUT, exist_ok=True)
     for c in calls:
-        name = os.path.join(OUT, 'rx_%06d.bit' % c[0][0])
+        name = os.path.join(OUT, 'rx_%05d_%06d.bit' % (c[0][0][0], c[0][5]))  # the sector's number, the first seq
         with open(name, 'wb') as f:
             f.write(b''.join(r[2] for r in c))
         kinds = {}

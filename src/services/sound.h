@@ -61,7 +61,7 @@ enum {
 
 // The FM transmit start and end tones (our own, the main firmware has none in FM): on the air (the FD6818's tone
 // generator, radio.c) and on our speaker only (the prompt path), each off or one of the patterns; the air level and the
-// local volume their own. Stored as a custom data block of the codeplug (SOUND_TX_TONES_DATA_TYPE).
+// local volume their own. Stored as a custom data block of the codeplug (CUSTOM_DATA_TYPE_TX_TONES).
 enum {
     SOUND_TX_TONE_OFF,
     SOUND_TX_TONE_BEEP,

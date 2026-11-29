@@ -86,9 +86,9 @@ static void temp_remove(scan_skipped_t *skipped, uint32_t value)
 
 static void saved_remove(uint32_t f)
 {
-    for (int i = scan_saved_count() - 1; i >= 0; i--) {
-        if (scan_saved_frequency(i) == f) {
-            scan_saved_remove(i);
+    for (int i = scan_skip_count() - 1; i >= 0; i--) {
+        if (scan_skip_frequency(i) == f) {
+            scan_skip_remove(i);
         }
     }
 }
@@ -98,7 +98,7 @@ lockout_t lockouts_current(void)
     if (vfo_screen_is_home()) {
         uint32_t f = vfo_screen_vfo(vfo_screen_current())->rx_freq;
 
-        return scan_saved_has(f) ? LOCKOUT_PERMANENT
+        return scan_skip_has(f) ? LOCKOUT_PERMANENT
                                  : (scan_skipped_has(&scan_skipped_frequencies, f) ? LOCKOUT_TEMP : LOCKOUT_OFF);
     }
 
@@ -124,7 +124,7 @@ bool lockouts_set_current(lockout_t state)
             saved_remove(f);
         }
         return (state == LOCKOUT_TEMP)        ? scan_skipped_add(&scan_skipped_frequencies, f)
-               : (state == LOCKOUT_PERMANENT) ? scan_saved_add(f)
+               : (state == LOCKOUT_PERMANENT) ? scan_skip_add(f)
                                               : true;
     }
 
@@ -162,7 +162,7 @@ static void find_flagged(void)
 
 static int entries(void)
 {
-    return scan_skipped_channels.count + scan_skipped_frequencies.count + scan_saved_count() + flagged_count;
+    return scan_skipped_channels.count + scan_skipped_frequencies.count + scan_skip_count() + flagged_count;
 }
 
 // What row index is: its kind and its index in that kind's list
@@ -181,11 +181,11 @@ static kind_t row(int index, int *at)
         return KIND_TEMP_FREQUENCY;
     }
     index -= scan_skipped_frequencies.count;
-    if (index < scan_saved_count()) {
+    if (index < scan_skip_count()) {
         *at = index;
         return KIND_SAVED;
     }
-    *at = index - scan_saved_count();
+    *at = index - scan_skip_count();
     return KIND_FLAGGED;
 }
 
@@ -231,7 +231,7 @@ static void name(int index, char *buffer, size_t size)
             frequency_text(scan_skipped_frequencies.item[at], buffer, size);
             break;
         case KIND_SAVED:
-            frequency_text(scan_saved_frequency(at), buffer, size);
+            frequency_text(scan_skip_frequency(at), buffer, size);
             break;
         case KIND_FLAGGED:
             channel_text(flagged[at], buffer, size);
@@ -278,7 +278,7 @@ static void pick(int index)
             scan_skipped_remove(&scan_skipped_frequencies, at);
             break;
         case KIND_SAVED:
-            scan_saved_remove(at);
+            scan_skip_remove(at);
             break;
         case KIND_FLAGGED:
             channel_unflag(flagged[at]);
@@ -286,7 +286,7 @@ static void pick(int index)
         default:
             scan_skipped_channels.count = 0;
             scan_skipped_frequencies.count = 0;
-            scan_saved_clear();
+            scan_skip_clear();
             for (int i = 0; i < flagged_count; i++) {
                 channel_unflag(flagged[i]);
             }
