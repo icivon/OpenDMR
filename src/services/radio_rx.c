@@ -213,7 +213,17 @@ static uint8_t squelch_high; // checks in a row over the closing level
 static void apply_knob_volume(uint8_t level)
 {
     rx_vol_set = true;
+#if BOARD_VOLUME_POT
+    // The stock DM-36 firmware never writes FD6818 0x48 for the volume knob: its 0x48 writes are the init table
+    // (0xB386) and the fixed DMR discriminator level (0xB2F5). In a digital channel 0x48 is an RF/demodulator
+    // parameter, not a volume, so the knob must not overwrite it. trx_set_fm() reapplies the cached level on the
+    // next analog channel (2026-11-30).
+    if (is_analog()) {
+        trx_set_volume(analog_level(level));
+    }
+#else
     trx_set_volume(analog_level(level));
+#endif
     modem_set_rx_volume(level);
 #if BOARD_VOLUME_POT
     // Volume 0 while the squelch is open: neither the AF output nor the amplifier stays on, and both come back with
