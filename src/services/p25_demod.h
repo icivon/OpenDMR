@@ -48,6 +48,9 @@ typedef struct {
     uint64_t word;  // n dibits, the first sent the highest
     int n;          // 24 at most
     int hunt_signs; // hunting: of the n symbols' signs at least this many right
+    int eq_center;  // the equaliser's middle tap (Q8; the outer two -13 each): P25 243, which its transmit filter
+                    // wants; YSF 259: ours (root raised cosine) needs 258 or more through the 12.5 kHz filter (243
+                    // shrank a +3's -3 neighbour to a -1), a hotspot's (raised cosine 0.5) 262 or less
 } p25_demod_sync;
 
 // Times in samples Q12

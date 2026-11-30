@@ -91,6 +91,9 @@ typedef struct {
     int polarity;                // +1 / -1
     nxdn_frame_cb cb;
     void *ctx;
+    // coasting and call tracking
+    int8_t last_lich;            // last valid LICH received (-1: none)
+    uint8_t coasted;             // consecutive coasted frames (up to 2)
     // settings and stats
     int32_t deemph_q4;           // the de-emphasis time constant undone, samples Q4 (600 us at 8 kHz: 4.8 -> 77)
     uint32_t frames, lost_sync, hunts, false_locks;

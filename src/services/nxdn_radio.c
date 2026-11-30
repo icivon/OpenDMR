@@ -246,7 +246,10 @@ static void on_frame(void *ctx, const nxdn_frame_t *f)
     nxdn_radio_stats.frames++;
     if (!f->lich_ok) {
         nxdn_radio_stats.lich_bad++;
-        return;
+        // If we are coasting in an active call and voice halves are extracted, allow processing
+        if (!call.active || !f->halves) {
+            return;
+        }
     }
     heard = true;
     heard_at = xTaskGetTickCount();
@@ -503,7 +506,7 @@ static void end_call(void)
 }
 
 static const afrx_ops_t ops = {
-    .bw = AFREC_BW_NXDN,
+    .bw = AFREC_BW_FLAT,
     .overlay = OVERLAY_AMBE,
     .play = &play_cfg,
     .rx_init = rx_init,

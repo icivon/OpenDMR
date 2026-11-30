@@ -128,8 +128,10 @@ void nxdn_rx_init(nxdn_rx *r, nxdn_frame_cb cb, void *ctx)
     r->ctx = ctx;
     r->period = SPS_NOMINAL;
     r->polarity = 1;
-    r->deemph_q4 = 77; // 4.8 samples
+    r->deemph_q4 = 0; // flat discriminator (AFREC_BW_FLAT: no de-emphasis undone)
     r->hunt_first = -1;
+    r->last_lich = -1;
+    r->coasted = 0;
 }
 
 /* ---- sample access ---- */
@@ -325,7 +327,13 @@ static void vch(const int16_t *sym, uint8_t out[9])
     }
 }
 
-/* ---- a frame ---- */
+#define COAST_FRAMES_MAX 2
+
+static bool is_superframe(uint8_t lich)
+{
+    uint8_t func = NXDN_LICH_FUNC(lich);
+    return (func == 2); // SACCH superframe
+}
 
 static int32_t iabs(int32_t v)
 {
@@ -377,10 +385,13 @@ static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, 
         f.lich = (uint8_t)((f.lich << 1) | lb[k]);
     }
     f.lich_ok = ((lb[0] ^ lb[1] ^ lb[2] ^ lb[3]) == lb[7]);
+    bool can_coast = (r->state == 1) && (r->last_lich >= 0) && is_superframe((uint8_t)r->last_lich) &&
+                     (r->coasted < COAST_FRAMES_MAX);
     int rf = NXDN_LICH_RF(f.lich);
-    if (f.lich_ok && ((rf == 1) || (rf == 2))) { // traffic: SACCH + two halves
+    bool lich_traffic = f.lich_ok && ((rf == 1) || (rf == 2));
+    if (lich_traffic || can_coast) { // traffic: SACCH + two halves
         f.sacch_ok = sacch(&p[LICH_SYMS], &f.sacch_sr, &f.sacch_data);
-        int option = NXDN_LICH_OPTION(f.lich);
+        int option = lich_traffic ? NXDN_LICH_OPTION(f.lich) : NXDN_LICH_OPTION(r->last_lich);
         for (int h = 0; h < 2; h++) {
             const int16_t *half = &p[LICH_SYMS + SACCH_SYMS + h * 2 * VCH_SYMS];
             bool is_facch = false;
@@ -398,10 +409,8 @@ static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, 
         }
     }
     *out = f;
-    // a frame: a traffic one whose SACCH or a FACCH1 CRC holds (the LICH's parity alone passes noise one time in two,
-    // and a control channel's had no check: idle noise taken for frames held the lock on it when a call began, its
-    // first frames then lost while the lock ran out, 2026-11-20)
-    return f.lich_ok && ((rf == 1) || (rf == 2)) && (f.sacch_ok || f.facch_ok);
+    // a frame: a traffic one whose SACCH or a FACCH1 CRC holds, or coasting during an active superframe call
+    return (lich_traffic && (f.sacch_ok || f.facch_ok)) || (can_coast && f.halves);
 }
 
 static void deliver(nxdn_rx *r, const nxdn_frame_t *f)
@@ -536,6 +545,13 @@ static void process(nxdn_rx *r)
             r->t0 = r->cand_t[pick];
             r->state = 1;
             r->unchecked = 0;
+            if (f.lich_ok) {
+                r->last_lich = (int8_t)f.lich;
+                r->coasted = 0;
+            } else {
+                r->last_lich = -1;
+                r->coasted = 0;
+            }
             deliver(r, &f);
             r->t0 += NXDN_FRAME_SYMS * r->period;
             continue;
@@ -573,10 +589,19 @@ static void process(nxdn_rx *r)
             nxdn_frame_t f;
             if (frame_decode(r, r->t0, r->polarity, bc, &f)) {
                 r->unchecked = 0;
+                int rf = NXDN_LICH_RF(f.lich);
+                if (f.lich_ok && ((rf == 1) || (rf == 2)) && (f.sacch_ok || f.facch_ok)) {
+                    r->last_lich = (int8_t)f.lich;
+                    r->coasted = 0;
+                } else if (r->last_lich >= 0) {
+                    r->coasted++;
+                }
             } else if (++r->unchecked >= MAX_UNCHECKED) { // an FSW, nothing in the frame checked: noise
                 r->state = 0;
                 r->hunt_t = r->t0 + NXDN_FRAME_SYMS * r->period;
                 r->hunt_first = -1;
+                r->last_lich = -1;
+                r->coasted = 0;
                 r->lost_sync++;
                 deliver(r, &f);
                 continue;
@@ -586,6 +611,8 @@ static void process(nxdn_rx *r)
             r->state = 0;
             r->hunt_t = r->t0;
             r->hunt_first = -1;
+            r->last_lich = -1;
+            r->coasted = 0;
             r->lost_sync++;
             continue;
         }

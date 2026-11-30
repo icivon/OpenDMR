@@ -216,6 +216,8 @@ static uint8_t dmr_filter(void)
     return (settings.dmr_destination_filter < DMR_FILTERS) ? settings.dmr_destination_filter : 0;
 }
 
+static void scan_limit(item_t item);
+
 // LEFT (-1) / RIGHT (+1): the setting itself (saved when the menu is left)
 static void change(item_t item, int direction)
 {
@@ -263,6 +265,14 @@ static void change(item_t item, int direction)
                 tone_scan_type = (uint8_t)(tone_scan_type + direction);
             }
             return;
+        case QM_SCAN_LOW:
+        case QM_SCAN_HIGH: // RIGHT: the RX frequency, as OK; LEFT: none again (the scan takes the RX frequency's band)
+            if (on) {
+                scan_limit(item);
+                return;
+            }
+            ((item == QM_SCAN_LOW) ? settings.vfo_scan_low : settings.vfo_scan_high)[vfo_screen_current()] = 0;
+            break;
         default:
             return;
     }

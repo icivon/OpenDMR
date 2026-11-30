@@ -376,14 +376,23 @@ static bool read_handle(const ui_event_t *ev)
                 ask_delete(read_box, read_index, true);
                 return false;
             }
+            // Send again and Reply: in the message's own mode only (a DMR one has no callsign: M17 sends it to all)
+            codeplug_channel_t channel;
+            bool same_mode = radio_get_channel(&channel) &&
+                             (channel.mode == ((msg.mode == SMS_MODE_M17) ? CODEPLUG_MODE_M17 : CODEPLUG_MODE_DMR));
             if (read_box == SMS_OUTBOX) { // sent again, as it was
-                if (sms_send(msg.dst, msg.group, msg.peer, msg.text)) {
+                if (same_mode && sms_send(msg.dst, msg.group, msg.peer, msg.text)) {
                     ui_notify(TEXT_SMS, TEXT_SMS_SENDING, UI_NOTICE_TX, 3000);
                     ui_pop(); // back to the outbox: the new one on top
                 } else {
                     ui_key_beep(SOUND_ERROR);
                     ui_notify(TEXT_SMS, TEXT_SMS_NO_CHANNEL, UI_NOTICE_ERROR, 3000);
                 }
+                return false;
+            }
+            if (!same_mode) {
+                ui_key_beep(SOUND_ERROR);
+                ui_notify(TEXT_SMS, TEXT_SMS_NO_CHANNEL, UI_NOTICE_ERROR, 3000);
                 return false;
             }
             memset(&compose, 0, sizeof(compose)); // a reply: to the same

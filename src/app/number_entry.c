@@ -287,6 +287,9 @@ static void send_ysf_room(void)
     }
     code[0] = 15; // '#'
     code[1 + YSF_ROOM_DIGITS] = 0xFF;
+    // No key beep for this key: it would play as the transmission starts, and a beep on the prompt path while the
+    // modem sends corrupts what it sends (the header went out wrong, the hotspot took the command as a late entry)
+    ui_key_beep(NULL);
     ui_pop();
     if (!ysf_radio_send_dtmf(code)) {
         ui_notify_text(TEXT_UI_OK, "YSF busy", UI_NOTICE_ERROR, 1500);

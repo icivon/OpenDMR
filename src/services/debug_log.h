@@ -54,6 +54,9 @@ void debug_log_start(void); // after systime_init() and datetime_init(): the sta
 // The formatter alone: out filled (NUL ended, cut to size), its length returned
 size_t debug_log_format(char *out, size_t size, const char *format, va_list args);
 void debug_log_line(const char *file, int line, const char *format, ...) __attribute__((format(printf, 3, 4)));
+#ifndef __FILE_NAME__
+#define __FILE_NAME__ __FILE__
+#endif
 #define debug_log(...) debug_log_line(__FILE_NAME__, __LINE__, __VA_ARGS__)
 
 // A whole sector of the ring for the capture: its head (DEBUG_SECTOR_HEAD bytes) put in head; the address to write the

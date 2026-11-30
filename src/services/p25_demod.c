@@ -36,9 +36,13 @@
  * - hunting: every third of a sample, the frame sync's 24 symbols (0x5575F5FF77FF, both polarities) first by their signs
  *   at the nearest samples, then a least squares fit of gain and DC; the best of those close together, refined to a
  *   sixth of a sample, starts the time line at its first symbol.
- * - locked: each symbol from the time line, scaled by the gain and DC, through the four levels' running means (DMR's
- *   relevel, symbol by symbol) and the 3-tap equaliser (one symbol late), decided, out: on weak recordings 1037 symbols
- *   wrong of 35000 to 475 (p25_soft/py/check.py weak1 .. weak5). The last 24 dibits out the sync (2 wrong at most): it
+ * - locked: each symbol from the time line, scaled by the gain and DC, through the levels' running means (DMR's
+ *   relevel, symbol by symbol: the thresholds evenly spaced between the outer two) and the 3-tap equaliser (one symbol
+ *   late, its middle tap the mode's), decided, out: on weak recordings 1037 symbols wrong of 35000 to 436
+ *   (p25_soft/py/check.py weak1 .. weak5). The thresholds from all four means (as fsk4_relevel()) were 476 there, and
+ *   on YSF through the 12.5 kHz filter they ran away: a squeezed -3 (after a +3) taken as a -1 pulled the -1 mean out,
+ *   the -3/-1 threshold with it, more -3s taken as -1s; 45 of 55 room command slices wrong in a call, an
+ *   ideal demodulator none on the same recording (2026-11-29). The last 24 dibits out the sync (2 wrong at most): it
  *   fitted again within a sample of where it is (the timing, gain and DC from it; a sync still when the fit is not
  *   good enough, the time line kept). No sync for
  *   LOST_SYMS: lost. The hunt goes on while locked once no sync came for HUNT_SYMS (another transmitter, its timing).
@@ -64,7 +68,7 @@
 #define LEVEL_RATE 5                 // the levels' running means: 1/32 of each symbol
 
 // P25's frame sync: 24 dibits; hunting, of their signs at least 21 right (or at most 3: the other polarity)
-static const p25_demod_sync P25_SYNC = {0x5575F5FF77FFULL, 24, 21};
+static const p25_demod_sync P25_SYNC = {0x5575F5FF77FFULL, 24, 21, 243};
 
 static int8_t level_of(unsigned dibit)
 {
@@ -146,7 +150,9 @@ static int32_t oldest_t(const p25_demod *d)
 }
 
 // symbol k in levels Q8 (+3: 768) from the time line, gain and DC; then through the levels' running means (as
-// fsk4_relevel(), symbol by symbol: the FM's non-linearity and what the fit's DC missed), the means updated
+// fsk4_relevel(), symbol by symbol: the FM's non-linearity and what the fit's DC missed), the means updated. The
+// thresholds come from the outer means only, evenly spaced: the inner means take the squeezed outer symbols that cross
+// the fixed boundaries, and thresholds from them follow those (the file's head)
 static int32_t symbol(p25_demod *d, int k)
 {
     int32_t gs = (d->g >> 8) ? (d->g >> 8) : 1;
@@ -154,7 +160,8 @@ static int32_t symbol(p25_demod *d, int k)
     int32_t *m = d->m;
     int i = (v >= 512) ? 3 : (v >= 0) ? 2 : (v >= -512) ? 1 : 0;
     m[i] += (v - m[i]) >> LEVEL_RATE;
-    int32_t tn = (m[0] + m[1]) / 2, t0 = (m[1] + m[2]) / 2, tp = (m[2] + m[3]) / 2;
+    int32_t step = (m[3] - m[0]) / 6; // a level
+    int32_t tn = m[0] + step, t0 = (m[0] + m[3]) / 2, tp = m[3] - step;
     if (v >= tp) {
         return 512 + (v - tp) * 256 / ((m[3] - tp > 1) ? (m[3] - tp) : 1);
     }
@@ -249,7 +256,7 @@ static void track(p25_demod *d)
 {
     while (d->locked && fsk4_have(&d->x, sym_t(d->t, d->k + 1) + TRACK * FINE_STEP)) {
         int32_t z0 = symbol(d, d->k);
-        unsigned db = decide((243 * d->z1 - 13 * (d->z2 + z0)) >> 8); // symbol k - 1, equalised (fsk4_eq3())
+        unsigned db = decide((d->sync->eq_center * d->z1 - 13 * (d->z2 + z0)) >> 8); // symbol k - 1, equalised
         d->z2 = d->z1;
         d->z1 = z0;
         d->k++;
