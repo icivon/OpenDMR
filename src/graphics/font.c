@@ -99,6 +99,24 @@ bool font_has_text(const font_t *font, const char *text)
     return true;
 }
 
+// A font file's glyph is of the font's size when its advance is about the font's ascent + 2 (font_cjk.c
+// SIZE_OVER_ASCENT): 44 px bold has none of its own size (its Chinese would be the 32 px glyphs)
+bool font_has_text_sized(const font_t *font, const char *text)
+{
+    uint32_t code;
+    font_cjk_glyph_t ext;
+
+    while ((code = font_utf8_next(&text)) != 0) {
+        if (get_glyph(font, code) != NULL) {
+            continue;
+        }
+        if ((code < 0x80) || !font_cjk_get_glyph(code, font->ascent, &ext) || ((ext.advance + 2) < font->ascent)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Advance of a character: from the font, else from the Chinese font in the SPI flash; 0 when neither has it
 static int32_t char_advance(const font_t *font, uint32_t code)
 {

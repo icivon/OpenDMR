@@ -219,6 +219,10 @@ bool codeplug_set_dmr_id(uint32_t id);
 
 int codeplug_zone_count(void); // the zones of the codeplug, then "all channels"
 bool codeplug_get_zone(int number, codeplug_zone_t *zone);
+// Append a channel to a zone of the list (its displayed number, as codeplug_get_zone()). False: "all channels",
+// a full or invalid zone, the channel already there / not in use, or a flash error. Never reorders: the last-used
+// positions of the zone keep meaning the same thing.
+bool codeplug_add_channel_to_zone(int zone_number, int channel);
 
 // The channel last used in a zone: its position in the zone (0 ..); in "all channels" (index -1) its number (1 ..)
 int codeplug_get_last_used_channel(int zone_index);

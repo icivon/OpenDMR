@@ -29,7 +29,7 @@
 /*
  * OpenDMR, screen: the zone list (menuZoneList.c). The zones of the codeplug and "all channels", from the
  * current one; the left key makes the zone current (the first channel of its list, no talkgroup override) and goes
- * back to the channel screen.
+ * back to the channel screen. The same picker, without "all channels", adds the channel shown to a zone.
  */
 
 #include <stdio.h>
@@ -38,6 +38,8 @@
 #include "settings.h"
 #include "codeplug.h"
 #include "menus.h"
+#include "sound.h"
+#include "channel_screen.h"
 #include "tx_target.h"
 
 static int zone_count(void)
@@ -80,3 +82,35 @@ const ui_pick_list_t zone_list = {
     .name = zone_name,
     .pick = zone_pick,
 };
+
+static int add_channel; // the channel to append, from the channel screen
+
+static int add_zone_count(void)
+{
+    return zone_count() - 1; // "all channels" is not a zone of the codeplug
+}
+
+static void add_to_picked(int index)
+{
+    if (codeplug_add_channel_to_zone(index, add_channel)) {
+        channel_screen_zone_changed(); // the channel may show in that zone when it is selected next
+        ui_key_beep(SOUND_ACK);
+    } else {
+        ui_key_beep(SOUND_ERROR);
+    }
+    ui_home();
+}
+
+const ui_pick_list_t zone_add_list = {
+    .title = TEXT_ADD_TO_ZONE,
+    .icon = ICONS_ZONE,
+    .count = add_zone_count,
+    .name = zone_name,
+    .pick = add_to_picked,
+};
+
+void zone_list_add_to(int channel)
+{
+    add_channel = channel;
+    ui_push(&pick_list_screen, (void *)&zone_add_list);
+}

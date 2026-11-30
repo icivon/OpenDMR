@@ -53,6 +53,7 @@
 #include "tx_target.h"
 #include "dmr.h"
 #include "tx_screen.h"
+#include "ysf_radio.h"
 #include "number_entry.h"
 #include "nxdn_id.h"
 #include "extra_options.h"
@@ -74,9 +75,11 @@ enum {
     ENTRY_DTMF,              // its own, # does not change it
     ENTRY_GATEWAY,           // the APRS-over-DMR gateway, its own too
     ENTRY_DGID,              // YSF: the DG-ID, its own too
+    ENTRY_DTMF_ROOM,        // YSF: a DTMF room command, its own too
 };
 
 #define DGID_DIGITS       2
+#define YSF_ROOM_DIGITS   5 // # + the 5 digits of a YSF/Wires-X room
 #define NUMBER_ENTRY_DGID ((void *)6)
 
 static struct {
@@ -123,6 +126,12 @@ static void enter(void *arg)
         entry.own_only = true; // # doesn't change it
         entry.fresh = true;
         set_digits(dgid_current);
+    } else if (arg == NUMBER_ENTRY_YSF_ROOM) {
+        entry.type = ENTRY_DTMF_ROOM;
+        entry.own_only = true;
+        entry.digits[0] = '#'; // the room command's prefix, already there
+        entry.digits[1] = '\0';
+        entry.length = 1;
     } else if (entry.nxdn) {
         set_digits(nxdn_id_stored());
     } else if (entry.gateway) {
@@ -257,11 +266,58 @@ static void send_dtmf(void)
     }
 }
 
+// YSF: "#12345" as DTMF data in V/D mode 2 frames: the hotspot's gateway changes its room, our DG-ID stays put.
+static void send_ysf_room(void)
+{
+    uint8_t code[CODEPLUG_DTMF_CODE_LENGTH];
+
+    memset(code, 0xFF, sizeof(code));
+    if (entry.length != (1 + YSF_ROOM_DIGITS)) {
+        ui_key_beep(SOUND_ERROR);
+        return;
+    }
+    for (int i = 1; i <= YSF_ROOM_DIGITS; i++) {
+        char c = entry.digits[i];
+
+        if ((c < '0') || (c > '9')) {
+            ui_key_beep(SOUND_ERROR);
+            return;
+        }
+        code[i] = (uint8_t)(c - '0');
+    }
+    code[0] = 15; // '#'
+    code[1 + YSF_ROOM_DIGITS] = 0xFF;
+    ui_pop();
+    if (!ysf_radio_send_dtmf(code)) {
+        ui_notify_text(TEXT_UI_OK, "YSF busy", UI_NOTICE_ERROR, 1500);
+        return;
+    }
+    ui_notify_text(TEXT_UI_OK, "YSF room sent", UI_NOTICE_OK, 1500);
+}
+
 static bool handle_dtmf(const ui_event_t *ev)
 {
     int digit = ui_key_digit(ev->key);
     char c = (digit >= 0) ? (char)('0' + digit) : ((ev->key == UI_KEY_STAR) ? '*' : ((ev->key == UI_KEY_HASH) ? '#' : 0));
 
+    if (entry.type == ENTRY_DTMF_ROOM) {
+        if ((ev->type == UI_EVENT_KEY_RELEASE) && (ev->key == UI_KEY_GREEN) && entry.green_down) {
+            entry.green_down = false;
+            send_ysf_room();
+            return false;
+        }
+        if (((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) && (ev->key == UI_KEY_LEFT) &&
+            (entry.length > 1)) {
+            entry.digits[--entry.length] = '\0';
+            return true;
+        }
+        if ((ev->type == UI_EVENT_KEY_PRESS) && (digit >= 0) && (entry.length < (1 + YSF_ROOM_DIGITS))) {
+            entry.digits[entry.length++] = (char)('0' + digit);
+            entry.digits[entry.length] = '\0';
+            return true;
+        }
+        return false;
+    }
     if ((ev->type == UI_EVENT_KEY_RELEASE) && (ev->key == UI_KEY_GREEN) && entry.green_down) {
         entry.green_down = false;
         if (entry.length == 0) {
@@ -302,7 +358,7 @@ static bool handle(const ui_event_t *ev)
         ui_pop();
         return false;
     }
-    if (entry.type == ENTRY_DTMF) {
+    if ((entry.type == ENTRY_DTMF) || (entry.type == ENTRY_DTMF_ROOM)) {
         return handle_dtmf(ev);
     }
     if ((ev->type == UI_EVENT_KEY_RELEASE) && (ev->key == UI_KEY_GREEN) && entry.green_down) {
@@ -394,14 +450,19 @@ static void draw(void)
         return;
     }
     status_bar_draw(&status);
-    if (entry.type == ENTRY_DTMF) {
+    if ((entry.type == ENTRY_DTMF) || (entry.type == ENTRY_DTMF_ROOM)) {
         int32_t end;
+        int limit = (entry.type == ENTRY_DTMF_ROOM) ? (1 + YSF_ROOM_DIGITS) : CODEPLUG_DTMF_CODE_LENGTH;
 
         draw_text(x, LABEL_Y, text(TEXT_DTMF_ENTRY), &font_roboto17_bold, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
         end = font_draw_text(x, DIGITS_Y, entry.digits, &font_roboto32_bold, FONT_ALIGN_LEFT,
                              theme_colour(THEME_COLOUR_TEXT));
-        if (entry.length < CODEPLUG_DTMF_CODE_LENGTH) {
+        if (entry.length < limit) {
             draw_fill_rect(end, DIGITS_Y + font_roboto32_bold.line_height - 2, 16, 3, THEME_COLOUR_ACCENT); // the cursor
+        }
+        if (entry.type == ENTRY_DTMF_ROOM) {
+            draw_text(x, HINT_Y, "YSF: # + 5 digits -> hotspot room", &font_roboto17, FONT_ALIGN_LEFT,
+                      THEME_COLOUR_TEXT_LABEL);
         }
         bottom_bar_draw_soft_keys(text(TEXT_UI_OK), text(TEXT_UI_BACK));
         return;

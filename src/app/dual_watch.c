@@ -53,6 +53,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "widgets.h"
+#include "extra_options.h"
 #include "draw.h"
 #include "fonts.h"
 #include "icons.h"
@@ -95,12 +96,10 @@
 #define PANEL_HEIGHT ((WIDGET_BOTTOM_BAR_TOP - PANEL_TOP) / 2)
 // A path's lines, from its top (#220): the header (CH n, the mode, the power), the name large (the whole width), the
 // frequencies, the detail (TS / TG or the tones; the squelch on the right), the thin S meter (its reading, then
-// its segments)
-#define ROW_HEADER 2
-#define ROW_NAME   23
-#define ROW_FREQ   53
-#define ROW_DETAIL 77
-#define ROW_METER  100
+// its segments). A row left out (the frequencies hidden by the display options) gives its room to the name (layout.c)
+#define ROWS_TOP 2
+enum { ROW_HEADER, ROW_NAME, ROW_FREQ, ROW_DETAIL, ROW_METER, ROWS };
+static const int16_t row_heights[ROWS] = {21, 30, 24, 23, S_METER_THIN_HEIGHT};
 
 typedef enum {
     STATE_WATCHING, // switching between the two paths
@@ -598,6 +597,16 @@ static void draw_panel(int i, int tx)
     char buffer[48];
     char detail[32];
     dmr_call_t call;
+    static const font_t *const name_fonts[] = {&font_roboto32_bold, &font_roboto24_bold};
+    layout_row_t rows[ROWS];
+
+    for (int r = 0; r < ROWS; r++) {
+        rows[r].height = row_heights[r];
+        rows[r].removed = false;
+    }
+    // A channel with the frequencies hidden (display options): their room to the name; a VFO keeps them
+    rows[ROW_FREQ].removed = !p->vfo && extra_option(EXTRA_OPTION_HIDE_FREQUENCY);
+    int32_t name_height = layout_column(rows, ROWS, ROW_NAME, top + ROWS_TOP);
 
     // The path with a signal: a green bar on the left
     if (i == 1) { // between the two paths, to be seen
@@ -629,15 +638,15 @@ static void draw_panel(int i, int tx)
     } else {
         snprintf(buffer, sizeof(buffer), "CH %d", path_ref(i));
     }
-    draw_text(lx, top + ROW_HEADER, buffer, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
+    draw_text(lx, rows[ROW_HEADER].y, buffer, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
     // The transmit path: the transmit icon, white on the transmit colour (as the TX labels), in a place of its own kept
     // free on the other path too: the mode and the power stay where they are
     int32_t ptt_w = 22;
 
     if (ptt) {
-        draw_fill_rect(right - ptt_w, top + ROW_HEADER, ptt_w, 20, THEME_COLOUR_TX);
+        draw_fill_rect(right - ptt_w, rows[ROW_HEADER].y, ptt_w, 20, THEME_COLOUR_TX);
         // its art: 16 px of 20 from the left
-        icons_draw(right - ptt_w + 2, top + ROW_HEADER + 1, ICONS_TX, THEME_COLOUR_WHITE);
+        icons_draw(right - ptt_w + 2, rows[ROW_HEADER].y + 1, ICONS_TX, THEME_COLOUR_WHITE);
     }
     right -= ptt_w + 6;
     if (known) {
@@ -646,19 +655,20 @@ static void draw_panel(int i, int tx)
         snprintf(buffer, sizeof(buffer), "%s  %s", codeplug_mode_name(ch->mode),
                  bottom_bar_power_label((power < 10) ? power : 9));
     }
-    draw_text(right, top + ROW_HEADER, buffer, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
+    draw_text(right, rows[ROW_HEADER].y, buffer, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
 
     int32_t name_w = (FB_WIDTH - WIDGET_MARGIN) - x; // the whole line (#220: the squelch on the detail line)
 
     // The name, large; a call: the caller's callsign (its ID when not known); typed on the selected path: the channel
     // number or the frequency
-    if ((i == selected()) && vfo_screen_is_home() && vfo_screen_draw_entry(x, top + ROW_NAME, &font_roboto24_bold)) {
+    if ((i == selected()) && vfo_screen_is_home() && vfo_screen_draw_entry(x, rows[ROW_NAME].y, &font_roboto24_bold)) {
         // the frequency being typed
     } else if (typing) {
         snprintf(buffer, sizeof(buffer), "-> %d", channel_screen_typed());
-        draw_text(x, top + ROW_NAME, buffer, &font_roboto24_bold, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
+        draw_text(x, rows[ROW_NAME].y, buffer, &font_roboto24_bold, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
     } else {
-        draw_text_fitted(x, top + ROW_NAME, (caller ? who : p->name), &font_roboto24_bold, name_w, THEME_COLOUR_TEXT);
+        layout_text((caller ? who : p->name), name_fonts, 2, x, rows[ROW_NAME].y, name_w, name_height,
+                    THEME_COLOUR_TEXT);
     }
 
     // "RX" and "TX" small, each before its frequency; the selected VFO: in the one the knob and the digits change, the
@@ -666,22 +676,23 @@ static void draw_panel(int i, int tx)
     bool edited_vfo = (i == selected()) && p->vfo && vfo_screen_is_home();
 
     lx = x;
-    for (int f = 0; f < 2; f++) {
+    for (int f = 0; (f < 2) && !rows[ROW_FREQ].removed; f++) {
         uint32_t frequency = f ? ch->tx_freq : ch->rx_freq;
         int32_t start;
 
-        lx = font_draw_text(lx, top + ROW_FREQ + (font_roboto20.ascent - font_roboto14.ascent),
+        lx = font_draw_text(lx, rows[ROW_FREQ].y + (font_roboto20.ascent - font_roboto14.ascent),
                             text(f ? TEXT_UI_TX : TEXT_UI_RX),
                             &font_roboto14, FONT_ALIGN_LEFT, theme_colour(THEME_COLOUR_TEXT_LABEL)) +
              2;
         snprintf(buffer, sizeof(buffer), "%lu.%05lu", (unsigned long)(frequency / 100000),
                  (unsigned long)(frequency % 100000));
         start = lx;
-        lx = font_draw_text(lx, top + ROW_FREQ, buffer, &font_roboto20, FONT_ALIGN_LEFT,
+        lx = font_draw_text(lx, rows[ROW_FREQ].y, buffer, &font_roboto20, FONT_ALIGN_LEFT,
                             theme_colour(THEME_COLOUR_TEXT_SECOND));
         if (edited_vfo && ((f == 1) == vfo_screen_editing_tx())) {
             // one pixel lower than the frequency line's room: clear of its digits
-            vfo_screen_draw_step_marks(start, top + ROW_FREQ + 1, buffer, &font_roboto20, vfo_screen_step(), f == 1, 5);
+            vfo_screen_draw_step_marks(start, rows[ROW_FREQ].y + 1, buffer, &font_roboto20, vfo_screen_step(),
+                                       f == 1, 5);
         }
         lx += 6; // both within the margin: xxx.xxxxx twice
     }
@@ -692,11 +703,11 @@ static void draw_panel(int i, int tx)
 
     if (codeplug_mode_is_analog(ch->mode)) {
         int sql = (ch->sql != 0) ? ch->sql : settings.squelch_defaults[radio_band_of(ch->rx_freq)];
-        int32_t baseline = top + ROW_DETAIL + font_roboto17.ascent;
+        int32_t baseline = rows[ROW_DETAIL].y + font_roboto17.ascent;
 
         snprintf(buffer, sizeof(buffer), "%d%%", (sql - SQUELCH_MIN) * SQUELCH_PERCENT_STEP);
         detail_end -= font_text_width(&font_roboto17, buffer);
-        draw_text(FB_WIDTH - WIDGET_MARGIN, top + ROW_DETAIL, buffer, &font_roboto17, FONT_ALIGN_RIGHT,
+        draw_text(FB_WIDTH - WIDGET_MARGIN, rows[ROW_DETAIL].y, buffer, &font_roboto17, FONT_ALIGN_RIGHT,
                   THEME_COLOUR_TEXT_LABEL);
         detail_end -= 4 + ICONS_SQUELCH_WIDTH;
         icons_draw(detail_end, baseline - 15, ICONS_SQUELCH, THEME_COLOUR_TEXT_LABEL); // its bars end on row 14
@@ -709,14 +720,14 @@ static void draw_panel(int i, int tx)
         tone_text(ch, detail, sizeof(detail));
     }
     if (detail[0] != '\0') { // cut short before the squelch (only the longest tones: two DCS codes)
-        draw_text_fitted(x, top + ROW_DETAIL, detail, &font_roboto17, detail_end - x, THEME_COLOUR_TEXT_LABEL);
+        draw_text_fitted(x, rows[ROW_DETAIL].y, detail, &font_roboto17, detail_end - x, THEME_COLOUR_TEXT_LABEL);
     }
 
     // The thin S meter: the signal while receiving; else S0 grey, the segments off (its place kept: nothing moves)
     s_meter_data_t meter = {.thin = true, .active = true, .open = receiving && radio_is_receiving()};
 
     s_meter_set_signal(&meter, receiving ? radio_signal_dbm() : -200);
-    s_meter_draw(top + ROW_METER, &meter);
+    s_meter_draw(rows[ROW_METER].y, &meter);
 }
 
 static void draw(void)

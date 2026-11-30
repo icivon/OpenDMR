@@ -33,17 +33,15 @@
 
 // Layout of docs/ui-design.md 5.1, in LCD pixels. The zone line starts at y 44: the OpenGD77 header redraw clears and sends
 // the LCD rows above 40.
-#define ZONE_Y      44
-#define NAME_Y      68
-#define FREQUENCY_Y    112 // RX, then TX: roboto22, "MHz" at the baseline, the RX / TX labels right (VFO screen)
-#define TX_FREQUENCY_Y 142
-#define FREQ_CHIP_H    19
-#define FREQ_CHIP_PAD  4
-#define SEPARATOR_Y 174 // the VFO screen's line (vfo_screen.c LINE_Y)
-#define LINE_Y      184 // the VFO screen's tone / talk group line (TONE_Y)
-// The last heard callers under the talk group line, in the free area before the S meter (250): two rows, no title (the
-// history icon on each row says what they are)
-#define RECENT_Y          208
+#define ZONE_Y 44
+// The rows from ZONE_Y: zone, name, RX, TX, the separator and the talk group / tone line, the last heard callers (two
+// rows, no title: the history icon on each says what they are), to the S meter (250). Rows left out give their room
+// to the name (layout.c)
+enum { ROW_ZONE, ROW_NAME, ROW_RX, ROW_TX, ROW_LINE, ROW_RECENT, ROWS };
+static const int16_t row_heights[ROWS] = {24, 44, 30, 32, 34, 44};
+#define LINE_TEXT_Y       10 // in the line's row: the text under the separator (the VFO screen's TONE_Y - LINE_Y)
+#define FREQ_CHIP_H       19
+#define FREQ_CHIP_PAD     4
 #define RECENT_ROW_HEIGHT 22
 
 // The RX (green) / TX (red) label, the frequency after it, "MHz" at its baseline; both labels as wide, the
@@ -72,63 +70,81 @@ static void draw_frequency(int32_t y, const char *frequency, bool tx)
 
 void channel_panel_draw(const channel_panel_data_t *data)
 {
+    static const font_t *const name_fonts[] = {&font_roboto44_bold, &font_roboto32_bold};
     const int32_t x = WIDGET_MARGIN;
+    layout_row_t rows[ROWS];
 
-    if (data->zone) {
-        draw_text(x, ZONE_Y, data->zone, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
+    for (int i = 0; i < ROWS; i++) {
+        static const uint8_t removed_by[ROWS] = {CHANNEL_PANEL_ZONE,        0, CHANNEL_PANEL_FREQUENCIES,
+                                                 CHANNEL_PANEL_FREQUENCIES, CHANNEL_PANEL_LINE,
+                                                 CHANNEL_PANEL_RECENT_ROWS};
+
+        rows[i].height = row_heights[i];
+        rows[i].removed = ((data->removed & removed_by[i]) != 0);
+    }
+    int32_t name_height = layout_column(rows, ROWS, ROW_NAME, ZONE_Y);
+
+    if (data->zone && !rows[ROW_ZONE].removed) {
+        draw_text(x, rows[ROW_ZONE].y, data->zone, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
     }
 
     if (data->name) {
-        draw_text(x, NAME_Y, data->name, &font_roboto32_bold, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
+        layout_text(data->name, name_fonts, 2, x, rows[ROW_NAME].y, FB_WIDTH - (2 * WIDGET_MARGIN), name_height,
+                    THEME_COLOUR_TEXT);
     }
 
-    if (data->frequency) {
-        draw_frequency(FREQUENCY_Y, data->frequency, false);
+    if (data->frequency && !rows[ROW_RX].removed) {
+        draw_frequency(rows[ROW_RX].y, data->frequency, false);
     }
-    if (data->tx_frequency) {
-        draw_frequency(TX_FREQUENCY_Y, data->tx_frequency, true);
+    if (data->tx_frequency && !rows[ROW_TX].removed) {
+        draw_frequency(rows[ROW_TX].y, data->tx_frequency, true);
     }
 
-    if ((data->line_icon < ICONS_COUNT) || data->line_right) { // an FM channel without a tone: its squelch only
+    const int32_t separator_y = rows[ROW_LINE].y;
+    const int32_t line_y = separator_y + LINE_TEXT_Y;
+
+    // an FM channel without a tone: its squelch only
+    if (!rows[ROW_LINE].removed && ((data->line_icon < ICONS_COUNT) || data->line_right)) {
         const font_t *font = &font_roboto20;
         int32_t lx = x;
 
-        draw_hline(x, SEPARATOR_Y, FB_WIDTH - (2 * WIDGET_MARGIN), THEME_COLOUR_LINE);
+        draw_hline(x, separator_y, FB_WIDTH - (2 * WIDGET_MARGIN), THEME_COLOUR_LINE);
 
         if (data->line_icon < ICONS_COUNT) {
-            lx += icons_draw(lx, LINE_Y + ((font->line_height - ICONS_SIZE) / 2) + 2, data->line_icon,
+            lx += icons_draw(lx, line_y + ((font->line_height - ICONS_SIZE) / 2) + 2, data->line_icon,
                              THEME_COLOUR_TEXT_LABEL) +
                   8;
         }
 
         if (data->line_text) {
-            lx = font_draw_text(lx, LINE_Y, data->line_text, font, FONT_ALIGN_LEFT, theme_colour(THEME_COLOUR_TEXT)) +
+            lx = font_draw_text(lx, line_y, data->line_text, font, FONT_ALIGN_LEFT, theme_colour(THEME_COLOUR_TEXT)) +
                  10;
         }
 
         if (data->line_detail) {
-            draw_text(lx, LINE_Y + 2, data->line_detail, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
+            draw_text(lx, line_y + 2, data->line_detail, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
         }
 
         if (data->line_right && data->line_right_squelch) {
             int32_t text_x = FB_WIDTH - WIDGET_MARGIN - font_text_width(&font_roboto17, data->line_right);
 
-            icons_draw(text_x - 4 - ICONS_SQUELCH_WIDTH, LINE_Y + ((font->line_height - ICONS_SIZE) / 2) + 2,
+            icons_draw(text_x - 4 - ICONS_SQUELCH_WIDTH, line_y + ((font->line_height - ICONS_SIZE) / 2) + 2,
                        ICONS_SQUELCH, THEME_COLOUR_TEXT_LABEL);
         }
         if (data->line_right) {
-            draw_text(FB_WIDTH - WIDGET_MARGIN, LINE_Y + 2, data->line_right, &font_roboto17, FONT_ALIGN_RIGHT,
+            draw_text(FB_WIDTH - WIDGET_MARGIN, line_y + 2, data->line_right, &font_roboto17, FONT_ALIGN_RIGHT,
                       THEME_COLOUR_TEXT_LABEL);
         }
     }
 
     // The last heard callers: the line above is the channel's TX contact, not the caller's talk group, so each row
     // carries its own TG (or "PC"); the timeslot is already on the status bar
-    for (uint8_t row = 0; (row < data->recent_count) && (row < CHANNEL_PANEL_RECENT); row++) {
+    for (uint8_t row = 0; !rows[ROW_RECENT].removed && (row < data->recent_count) && (row < CHANNEL_PANEL_RECENT);
+         row++) {
         const char *name = data->recent[row];
         const char *detail = data->recent_detail[row];
         const char *when = data->recent_when[row];
-        int32_t y = RECENT_Y + (row * RECENT_ROW_HEIGHT);
+        int32_t y = rows[ROW_RECENT].y + (row * RECENT_ROW_HEIGHT);
         int32_t lx = x;
         int32_t right_width;
         int32_t detail_width;

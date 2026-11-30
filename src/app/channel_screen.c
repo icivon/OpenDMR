@@ -73,6 +73,7 @@
 #include "quick_keys.h"
 #include "tx_target.h"
 #include "number_entry.h"
+#include "ysf_hash.h"
 #include "fm_radio.h"
 #include "contacts.h"
 #include "aprs.h"
@@ -100,6 +101,7 @@ static bool has_channel = false;    // a channel at the position (else none: the
 static codeplug_channel_t radio_ch; // the channel for the radio: reversed, the timeslot and TG of tx_target.c
 static tx_target_t target;          // its TG (DMR)
 static int zone_number = 0;
+static bool zone_changed = false; // a channel was added to the zone from a menu: read it again on entry
 static int position = 0;
 static bool green_down = false; // the left / right key went down on this screen: a release from a list isn't ours
 static bool red_down = false;
@@ -470,12 +472,15 @@ static void enter(void *arg)
     int current = (settings_valid() && (settings.current_zone >= 0)) ? settings.current_zone : 0;
 
     (void)arg;
+    ysf_hash_cancel();
     green_down = false;
     red_down = false;
     direct_channel = 0;
     bool sort = (settings.bitfield_options & BIT_SORT_DISTANCE) != 0;
+    bool changed = zone_changed;
 
-    if (!started || (current != zone_number) || (sort != sorted)) {
+    zone_changed = false;
+    if (!started || changed || (current != zone_number) || (sort != sorted)) {
         started = true;
         sorted = sort; // the distance sort turned on or off in the quick menu: the zone read again
         select_zone(current);
@@ -490,6 +495,11 @@ static void enter(void *arg)
     }
     load(); // the channel may have been written (channel details, VFO --> channel) or the zone changed (zone list)
     (void)dual_watch_show(); // dual watch on: shown over this screen, its selected path this channel
+}
+
+void channel_screen_zone_changed(void)
+{
+    zone_changed = true;
 }
 
 static void leave(void)
@@ -895,6 +905,23 @@ static bool handle(const ui_event_t *ev)
     if (lock_screen_filter(ev)) {
         return false;
     }
+    if (has_channel) {
+        ysf_hash_result_t hash =
+            ysf_hash_event(ev, channel.mode == CODEPLUG_MODE_YSF, scan.active,
+                           keymap_action(ev, KEYMAP_SCREEN_CHANNEL) == KEYMAP_NUMBER_ENTRY);
+
+        if (hash == YSF_HASH_WAIT) {
+            return true;
+        }
+        if (hash == YSF_HASH_DOUBLE) {
+            ui_push(&number_entry_screen, NUMBER_ENTRY_YSF_ROOM);
+            return true;
+        }
+        if (hash == YSF_HASH_SINGLE) {
+            do_action(KEYMAP_NUMBER_ENTRY);
+            return true;
+        }
+    }
 
     switch (ev->type) {
         case UI_EVENT_ROTARY:
@@ -1037,6 +1064,13 @@ static void draw(void)
     panel.name = name;
     panel.frequency = freq;
     panel.tx_frequency = tx_freq;
+    // rows hidden by the display options: their room goes to the name (channel_panel.c)
+    if (extra_option(EXTRA_OPTION_HIDE_FREQUENCY)) {
+        panel.removed |= CHANNEL_PANEL_FREQUENCIES;
+    }
+    if (extra_option(EXTRA_OPTION_HIDE_RECENT_CALLERS)) {
+        panel.removed |= CHANNEL_PANEL_RECENT_ROWS;
+    }
     panel.line_icon = ICONS_COUNT;
 
     if (channel.mode == CODEPLUG_MODE_DMR) {

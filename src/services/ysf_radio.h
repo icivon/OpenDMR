@@ -53,6 +53,10 @@ bool ysf_radio_heard_within(uint32_t ms); // a frame decoded in the last ms (the
 void ysf_radio_set_dgid(uint8_t dgid);
 void ysf_radio_transmit(bool on);
 bool ysf_radio_transmitting(void);
+// Send a Wires-X room command as DTMF in V/D mode 2 frames (a one-shot transmission, the PTT held by the receiver's
+// task). code: 0 - 15 ("0123456789ABCD*#"), 0xFF after the last one; e.g. {15, 1, 2, 3, 4, 5, 0xFF} for "#12345".
+// The DG-ID of the call is not changed. false: no YSF receiver running, nothing pending, or an empty code.
+bool ysf_radio_send_dtmf(const uint8_t *code);
 
 // counters, read over the cable
 typedef struct {

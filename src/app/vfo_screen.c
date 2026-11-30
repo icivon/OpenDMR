@@ -85,6 +85,7 @@
 #include "keymap.h"
 #include "quick_keys.h"
 #include "tx_target.h"
+#include "ysf_hash.h"
 #include "number_entry.h"
 #include "fm_radio.h"
 #include "scan.h"
@@ -626,6 +627,7 @@ static void change_squelch(int direction)
 static void enter(void *arg)
 {
     (void)arg;
+    ysf_hash_cancel();
     set_home_mode(true);
     green_down = red_down = false;
     held = 0;
@@ -634,6 +636,7 @@ static void enter(void *arg)
 
 static void leave(void)
 {
+    ysf_hash_cancel();
     scan_stop(&scan);
     digit_entry_stop(&entry);
 }
@@ -865,6 +868,23 @@ static bool handle(const ui_event_t *ev)
 
     if (lock_screen_filter(ev)) {
         return false;
+    }
+    {
+        ysf_hash_result_t hash =
+            ysf_hash_event(ev, (vfo()->mode == CODEPLUG_MODE_YSF), scan.active || tone_scan.active,
+                           keymap_action(ev, KEYMAP_SCREEN_VFO) == KEYMAP_NUMBER_ENTRY);
+
+        if (hash == YSF_HASH_WAIT) {
+            return true;
+        }
+        if (hash == YSF_HASH_DOUBLE) {
+            ui_push(&number_entry_screen, NUMBER_ENTRY_YSF_ROOM);
+            return true;
+        }
+        if (hash == YSF_HASH_SINGLE) {
+            do_action(KEYMAP_NUMBER_ENTRY);
+            return true;
+        }
     }
     if (tone_scan.active && ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_ROTARY))) {
         tone_scan.active = false; // a key stops it, on the tone it was at

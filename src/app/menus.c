@@ -251,6 +251,24 @@ static const ui_custom_t recent_callers = {
     .change = recent_callers_change,
 };
 
+// The channel screen with only its name (and zone, talk group...), without the RX / TX frequencies. The VFO keeps
+// its own frequency: there is nothing to tune without it.
+static void hide_frequency_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_HIDE_FREQUENCY) ? TEXT_ON : TEXT_OFF));
+}
+
+static void hide_frequency_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_option_set(EXTRA_OPTION_HIDE_FREQUENCY, direction > 0);
+}
+
+static const ui_custom_t hide_frequency = {
+    .format = hide_frequency_format,
+    .change = hide_frequency_change,
+};
+
 static const ui_item_t display_options_items[] = {
     {TEXT_BRIGHTNESS, ICONS_COUNT, UI_ITEM_NUMBER, &brightness_day, NULL},
     {TEXT_BRIGHTNESS_NIGHT, ICONS_COUNT, UI_ITEM_NUMBER, &brightness_night, NULL},
@@ -264,6 +282,7 @@ static const ui_item_t display_options_items[] = {
     {TEXT_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &time_shown, NULL},
     {TEXT_CALLER_PLACE, ICONS_COUNT, UI_ITEM_CUSTOM, &caller_place, NULL},
     {TEXT_SHOW_RECENT_CALLERS, ICONS_COUNT, UI_ITEM_CUSTOM, &recent_callers, NULL},
+    {TEXT_HIDE_FREQUENCY, ICONS_COUNT, UI_ITEM_CUSTOM, &hide_frequency, NULL},
     {TEXT_THEME, ICONS_COUNT, UI_ITEM_CUSTOM, &theme_item, NULL},
 };
 

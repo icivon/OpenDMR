@@ -262,6 +262,45 @@ bool codeplug_get_zone(int number, codeplug_zone_t *zone)
     return true;
 }
 
+// Only the bytes the CPS reads: the name and the fixed number of channel slots. channel_count and index are ours in
+// RAM (codeplug_get_zone()), never in the codeplug. Write the whole record of the detected format: 48 or 176 bytes.
+static bool zone_write(const codeplug_zone_t *zone)
+{
+    static uint8_t data[ZONE_SIZE_80]; // not on the UI task stack
+    int size = CODEPLUG_NAME_LENGTH + (2 * channels_per_zone);
+
+    if ((zone->index < 0) || (zone->index >= ZONES_MAX) ||
+        !((zones_in_use[zone->index / 8] >> (zone->index % 8)) & 1) ||
+        (zone->channel_count > channels_per_zone)) {
+        return false;
+    }
+    memcpy(data, zone->name, CODEPLUG_NAME_LENGTH);
+    for (int i = 0; i < channels_per_zone; i++) {
+        uint16_t number = (i < zone->channel_count) ? zone->channels[i] : 0;
+
+        data[CODEPLUG_NAME_LENGTH + (2 * i)] = (uint8_t)number;
+        data[CODEPLUG_NAME_LENGTH + (2 * i) + 1] = (uint8_t)(number >> 8);
+    }
+    return flash_write(ADDR_ZONE_LIST + ((uint32_t)zone->index * size), data, (uint32_t)size);
+}
+
+bool codeplug_add_channel_to_zone(int zone_number, int channel)
+{
+    static codeplug_zone_t zone; // 176 bytes: not on the UI task stack
+
+    if (!codeplug_get_zone(zone_number, &zone) || (zone.index < 0) || !codeplug_channel_in_use(channel) ||
+        (zone.channel_count >= channels_per_zone)) {
+        return false;
+    }
+    for (int i = 0; i < zone.channel_count; i++) {
+        if (zone.channels[i] == channel) {
+            return false; // already there
+        }
+    }
+    zone.channels[zone.channel_count++] = (uint16_t)channel;
+    return zone_write(&zone);
+}
+
 // The main firmware reads "all channels" one byte before the table (SAFE_MIN(-1, ...) is -1), over zone 0: here it is
 // read where it was meant to be, the last two bytes, and channel 1 is used when that is not a channel in use
 int codeplug_get_last_used_channel(int zone_index)

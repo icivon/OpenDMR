@@ -72,6 +72,7 @@ void status_bar_set_locked(bool locked);
 typedef struct {
     const char *zone; // e.g. "All Channels  12"
     const char *name;
+    uint8_t removed; // CHANNEL_PANEL_x rows left out (an option hides them): their room goes to the name
     const char *frequency;    // receive, e.g. "438.5000" ("MHz" and the RX label drawn after)
     const char *tx_frequency; // transmit, e.g. "433.5000", or "--" (receive only); NULL: no line
     icons_id_t line_icon;  // ICONS_COUNT: none (no line either, unless line_right)
@@ -85,7 +86,41 @@ typedef struct {
     uint8_t recent_count;                            // rows drawn, 0 .. CHANNEL_PANEL_RECENT
 } channel_panel_data_t;
 
+// Rows of the channel panel that can be left out (removed); a row only empty this time (no tone, no callers) keeps
+// its room
+#define CHANNEL_PANEL_ZONE        0x01
+#define CHANNEL_PANEL_FREQUENCIES 0x02 // RX and TX
+#define CHANNEL_PANEL_LINE        0x04 // the separator and the talk group / tone line
+#define CHANNEL_PANEL_RECENT_ROWS 0x08
+
 void channel_panel_draw(const channel_panel_data_t *data);
+
+// ---- Column layout (layout.c): rows one under the other; the room of those left out goes to the one that grows ----
+typedef struct {
+    int16_t height; // its rows; the row that grows: its room when none is left out
+    bool removed;   // left out, its room to the row that grows (a row only empty this time keeps it)
+    int32_t y;      // set by layout_column(): its top
+} layout_row_t;
+
+// Each row under the previous one from top; returns the height of rows[grow]
+int32_t layout_column(layout_row_t *rows, int count, int grow, int32_t top);
+
+// Text in a room: the first of the fonts (largest first) it fits with on one line, else in two cut at a space; else
+// the first it fits with in two lines cut anywhere; else (lines 0) the last font, one line cut with "..."
+#define LAYOUT_TEXT_SIZE 40 // a codeplug name: 16 bytes, 8 hanzi of 3 bytes in UTF-8
+typedef struct {
+    const font_t *font;
+    uint8_t lines;
+    char line[2][LAYOUT_TEXT_SIZE];
+} layout_text_t;
+
+void layout_text_fit(layout_text_t *fit, const char *text, const font_t *const *fonts, int fonts_count,
+                     int32_t width, int32_t height);
+// Left at x, centred in rows y .. y + height - 1
+void layout_text_draw(const layout_text_t *fit, int32_t x, int32_t y, int32_t width, int32_t height,
+                      theme_colour_t colour);
+void layout_text(const char *text, const font_t *const *fonts, int fonts_count, int32_t x, int32_t y, int32_t width,
+                 int32_t height, theme_colour_t colour); // both
 
 // ---- Bottom bar: mode chip, then items ----
 typedef struct {

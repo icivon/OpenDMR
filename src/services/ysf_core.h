@@ -96,6 +96,9 @@ void ysf_tx_hc_tc(const ysf_fich_t *f, int fi, const char *dst, const char *src,
 // a V/D mode 2 communication frame: FICH f (fi CC, fn, ft), its DCH (10 bytes, by fn) and 5 voice frames (DMR's 72-bit
 // AMBE+2 frames, 9 bytes each)
 void ysf_tx_vd2(const ysf_fich_t *f, const uint8_t dch[10], const uint8_t voice[5][9], uint8_t out[YSF_FRAME_DIBITS]);
+// A V/D mode 2 frame whose five voice channels carry one DTMF symbol (0 - 15, "0123456789ABCD*#"): the Wires-X
+// command a YSF hotspot's gateway decodes to change rooms. Written as raw channel bits, not vocoded audio.
+void ysf_tx_vd2_dtmf(const ysf_fich_t *f, const uint8_t dch[10], uint8_t symbol, uint8_t out[YSF_FRAME_DIBITS]);
 // the DCH of V/D mode 2 frame fn (FT 6): 0 dst, 1 src, 2 downlink, 3 uplink, 4 Rem1+2, 5 Rem3+Rem4 (radio_id, 5
 // characters), 6 DT1 (zeros)
 void ysf_vd2_dch(int fn, const char *dst, const char *src, const char *radio_id, uint8_t out[10]);

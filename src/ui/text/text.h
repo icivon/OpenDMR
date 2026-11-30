@@ -488,6 +488,8 @@ typedef enum {
     TEXT_RF_NO_LOCK,
     TEXT_UI_RF_NO_LOCK_HINT,
     TEXT_KEY_UNLOCK,
+    TEXT_HIDE_FREQUENCY,
+    TEXT_ADD_TO_ZONE,
     TEXT_COUNT
 } text_id_t;
 
