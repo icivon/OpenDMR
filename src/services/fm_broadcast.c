@@ -323,6 +323,19 @@ void fm_broadcast_set_volume(uint8_t percent)
     }
 }
 
+void fm_broadcast_set_volume(uint8_t percent)
+{
+    uint8_t level = (uint8_t)((((uint16_t)percent * 15u) + 50u) / 100u);
+
+    if (level > 15) {
+        level = 15;
+    }
+    volume_reg = VOLUME_BASE | level;
+    if (is_on) {
+        chip_write(REG_VOLUME, volume_reg);
+    }
+}
+
 bool fm_broadcast_start(uint16_t start_frequency)
 {
     uint16_t id;
