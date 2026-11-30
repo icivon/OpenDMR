@@ -55,6 +55,7 @@ void fm_broadcast_tune(uint16_t frequency); // wraps at the band edges
 void fm_broadcast_seek(bool up);            // returns at once; the status tells when it has finished
 void fm_broadcast_get_status(fm_broadcast_status_t *status);
 void fm_broadcast_mute(bool mute); // the squelch of the screen: muted off a station
+void fm_broadcast_set_volume(uint8_t percent); // the volume knob's level, 0 - 100
 
 // RDS as received so far ("" when none); fm_broadcast_poll_rds() true: one of them changed
 bool fm_broadcast_poll_rds(void);

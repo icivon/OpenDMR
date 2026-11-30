@@ -12,7 +12,7 @@ a known-good DMR transmission. What to look for:
   - syncs / voice_bursts must increase while someone talks. halves increasing
     with syncs staying 0 means RF is received but the DMR demod never locks.
 
-  .venv/bin/python tools/debug/dm36_rfwatch.py --port /dev/ttyUSB0
+  .venv/bin/python dm36/tools/debug/dm36_rfwatch.py --port /dev/ttyUSB0
 
 Requires the ELF of the firmware currently flashed (DM32_ELF overrides it).
 """
@@ -24,10 +24,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "tools", "debug"))
 import dm32dbg  # noqa: E402
 
-ELF = os.environ.get("DM32_ELF", os.path.join(HERE, "..", "..", "src", "build", "opendmr_dm36.elf"))
+ELF = os.environ.get("DM32_ELF", os.path.join(REPO, "src", "build", "opendmr_dm36.elf"))
 
 
 def symbols(elf):

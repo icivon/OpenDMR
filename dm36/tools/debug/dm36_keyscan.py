@@ -4,7 +4,7 @@
 """Diagnose why the DM-36 side buttons SK1 / SK2 do nothing.
 
 Commit 297b1d5 measured only the matrix keys (menu, back, *, 0, up, down).
-SK1 / SK2 were never measured: the checklist in docs/dm36-porting.md still has
+SK1 / SK2 were never measured: the checklist in dm36/docs/dm36-porting.md still has
 "SK1 / SK2 real GPIO (DM32 = 51 / 52)" unchecked. Meanwhile the stock firmware
 has no separate side-button read at all: its only key detector (0x30124c4)
 drives the keypad rows low first (0x3011cc8), then samples the columns. So on
@@ -21,9 +21,9 @@ This tool tells the three cases apart in one pass, while a button is held:
 
 Usage (radio on, connected, DM32_PORT overrides COM6, DM32_ELF overrides the ELF):
 
-    py tools/debug/dm36_keyscan.py          # hold SK1
-    py tools/debug/dm36_keyscan.py sk2      # hold SK2
-    py tools/debug/dm36_keyscan.py ptt      # hold PTT
+    py dm36/tools/debug/dm36_keyscan.py          # hold SK1
+    py dm36/tools/debug/dm36_keyscan.py sk2      # hold SK2
+    py dm36/tools/debug/dm36_keyscan.py ptt      # hold PTT
 """
 import os
 import struct
@@ -32,10 +32,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, os.path.join(REPO, 'tools', 'debug'))
 import dm32dbg  # noqa: E402
 
-ELF = os.environ.get('DM32_ELF', os.path.join(HERE, '..', '..', 'src', 'build', 'opendmr_dm36.elf'))
+ELF = os.environ.get('DM32_ELF', os.path.join(REPO, 'src', 'build', 'opendmr_dm36.elf'))
 # GPIO_EXT(pin) = GPIO_BASE(pin) + 0x50; A = 0..31, B = 32..63, C = 64..95
 BANKS = [('A', 0x14020050, 0), ('B', 0x14100050, 32), ('C', 0x14110050, 64)]
 KEYS_BUTTON = {'SK1': 0x01, 'SK2': 0x02, 'PTT': 0x04}

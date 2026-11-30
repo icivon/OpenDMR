@@ -64,8 +64,9 @@
 // REG_CHANNEL: channel in bits 15 - 6, TUNE; band 87 - 108 MHz (00), 100 kHz spacing (00)
 #define CHANNEL_SHIFT 6
 #define CHANNEL_TUNE  0x0010
-// REG_VOLUME: LNAP input (the antenna is there), volume 15 (the volume knob does the rest)
-#define VOLUME_VALUE 0x888F
+// REG_VOLUME: LNAP input (the antenna is there); VOLUME[3:0], 0 - 15, follows the DM-36's volume knob
+#define VOLUME_BASE  0x8880
+#define VOLUME_VALUE (VOLUME_BASE | 0x0F)
 // REG_STATUS
 #define STATUS_RDSR 0x8000 // an RDS group is ready
 #define STATUS_STC  0x4000 // seek / tune complete
@@ -90,6 +91,7 @@ static bool seeking = false;
 static uint16_t seek_bits = 0; // CTRL_SEEK and its direction while seeking
 static bool muted = false;
 static uint16_t frequency = 999;
+static uint16_t volume_reg = VOLUME_VALUE; // REG05, with VOLUME[3:0] from the knob
 
 // RDS name: 4 segments of 2 characters, sent in turn 0, 1, 2, 3; stations scroll text through it. A turn is taken
 // when its 4 segments came in order, each the same as in the turn before (block D, the characters, has no error flag
@@ -282,6 +284,19 @@ void fm_broadcast_mute(bool mute)
     }
 }
 
+void fm_broadcast_set_volume(uint8_t percent)
+{
+    uint8_t level = (uint8_t)((((uint16_t)percent * 15u) + 50u) / 100u);
+
+    if (level > 15) {
+        level = 15;
+    }
+    volume_reg = VOLUME_BASE | level;
+    if (is_on) {
+        chip_write(REG_VOLUME, volume_reg);
+    }
+}
+
 bool fm_broadcast_start(uint16_t start_frequency)
 {
     uint16_t id;
@@ -297,7 +312,7 @@ bool fm_broadcast_start(uint16_t start_frequency)
     muted = true; // until the amplifier has started
     chip_write(REG_CTRL, ctrl());
     chip_wait_crystal();
-    chip_write(REG_VOLUME, VOLUME_VALUE);
+    chip_write(REG_VOLUME, volume_reg);
     is_on = true;
     seeking = false;
     fm_broadcast_tune(start_frequency);

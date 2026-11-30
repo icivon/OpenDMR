@@ -42,7 +42,7 @@ bsr  <write_fn>
 ```
 
 找到 231 处直接调用，寄存器范围 `0x00..0x7E`。完整列表（231 行，含 VMA）在
-`docs/dm36-stock-fd6818-writes.md`。**注意带 `lsli` 的值**：`0x10<<2`、`0x14<<2`、`0x28<<4`、
+`dm36/docs/dm36-stock-fd6818-writes.md`。**注意带 `lsli` 的值**：`0x10<<2`、`0x14<<2`、`0x28<<4`、
 `0x29<<8`、`0x2A<<7`，表里已标注。
 
 ### 1.3 定位字符串引用
@@ -120,7 +120,7 @@ DM36 分支已按原厂值建 `dmr_settings[]`（`src/board/dm36/trx_dm36.c`）�
 
 - `src/board/dm36/trx_dm36.c`：DM36 专属 FD6818B 驱动（上游 `trx_driver_t` 接口，独立文件），含原厂 init/post-init/FM/DMR 表；
   DM36 构建下强制选用该驱动、不依赖读 ID、DMR 带宽 `0x0048`；DM36 构建时由 Makefile 替换共享的 `trx_fd6818.c` / `trx_fd6818b.c`。
-- `docs/dm36-porting.md` 第 10.7 节记录了差异表与编译结果，第 10.10 节记录了迁移到上游收发驱动层的过程。
+- `dm36/docs/dm36-porting.md` 第 10.7 节记录了差异表与编译结果，第 10.10 节记录了迁移到上游收发驱动层的过程。
 
 ---
 
@@ -199,9 +199,9 @@ DM36 分支已按原厂值建 `dmr_settings[]`（`src/board/dm36/trx_dm36.c`）�
 | 项 | 状态 | 下一步 |
 |---|---|---|
 | FD6818 软 SPI dump | 未采集 | `fdr 0x00` 应读到 `0x4829`；否则查 `SCL=0x07/SDA=0x08/SCN=0x18` 与 mux |
-| FM/DMR 收发 | 待定性 | 刷入含原厂表的固件，另一台电台定性收发；失败先对 `docs/dm36-stock-fd6818-writes.md` 核寄存器 |
+| FM/DMR 收发 | 待定性 | 刷入含原厂表的固件，另一台电台定性收发；失败先对 `dm36/docs/dm36-stock-fd6818-writes.md` 核寄存器 |
 | PA/LNA/音频开关脚 | 未最终确认 | `mr` 读 GPIO 变化；当前沿用 DM32 宏 |
-| SK1/SK2 短/长按无反应 | 根因已定位，待实机确认引脚 | 见第 8 节：原厂按键扫描证据 + `dm36_keyscan.py` 实测 |
+| SK1/SK2 短/长按无反应 | 根因已定位，待实机确认引脚 | 见第 8 节：原厂按键扫描证据 + `dm36/tools/debug/dm36_keyscan.py` 实测 |
 | PTT 有界面无 RF | 未解决 | 先确认 FD6818B 表已生效，再查 `radio_tx.c` PA 脚与 `fd6818_transmit()` |
 | 蓝牙音频/写频端到端 | 基础链路已建 | 见 4.4 三项；抓 UART2 与确认音频开关 GPIO |
 | 按键音破音 | 已修，待实机 | 刷固件确认；仍破音则查 `0x2E/0x2F` 与功放启动时间 |
@@ -212,13 +212,13 @@ DM36 分支已按原厂值建 `dmr_settings[]`（`src/board/dm36/trx_dm36.c`）�
 
 | 文件 | 内容 |
 |---|---|
-| `docs/dm36-porting.md` | 移植流程与实测结果（10.3 校准、10.6 按键音、10.7 FD6818B、10.8 蓝牙） |
-| `docs/dm36-stock-fd6818-writes.md` | 原厂 231 条 FD6818 寄存器写入完整列表（VMA/reg/value） |
+| `dm36/docs/dm36-porting.md` | 移植流程与实测结果（10.3 校准、10.6 按键音、10.7 FD6818B、10.8 蓝牙） |
+| `dm36/docs/dm36-stock-fd6818-writes.md` | 原厂 231 条 FD6818 寄存器写入完整列表（VMA/reg/value） |
 | `docs/fd6818-registers.md` | BK4819/BK4829 寄存器含义参考 |
 | `src/board/dm36/trx_dm36.c` | 已应用的 DM36 专属寄存器表（上游收发驱动层上的独立驱动） |
 | `src/board/dm36/bluetooth.c` | 已实现的 LytLink AT 命令框架 |
 | `src/board/dm36/uart2_dm36.c/.h` | DM36 专属 UART2 蓝牙链路驱动 |
-| `tools/debug/dm36_keyscan.py` | SK1/SK2/PTT 按键分层诊断（固件位 + 原始 GPIO） |
+| `dm36/tools/debug/dm36_keyscan.py` | SK1/SK2/PTT 按键分层诊断（固件位 + 原始 GPIO） |
 
 ---
 
@@ -258,17 +258,17 @@ PRESS/LONG/RELEASE 事件，`keymap.c` 里 SK1 短按（FM 收音机）/长按�
 
 历史证据：`297b1d5` 只实测并映射了 6 个矩阵位置（0/4/12/13/14/15），
 提交说明明确"其它未测位置保留 DM32 映射，不一次性猜测 18 项"；
-`docs/dm36-porting.md` 第 6 节清单里 "SK1/SK2 实际 GPIO（DM32=51/52）"
+`dm36/docs/dm36-porting.md` 第 6 节清单里 "SK1/SK2 实际 GPIO（DM32=51/52）"
 至今未勾选。**这两个键从来没有实测过。**
 
 ### 8.3 定位步骤（一次实机，区分三种情况）
 
-用新工具 `tools/debug/dm36_keyscan.py`（电台在线、开机）：
+用新工具 `dm36/tools/debug/dm36_keyscan.py`（电台在线、开机）：
 
 ```powershell
-py tools\debug\dm36_keyscan.py sk1   # 提示松开->回车，按住 SK1->回车
-py tools\debug\dm36_keyscan.py sk2
-py tools\debug\dm36_keyscan.py ptt
+py dm36\tools\debug\dm36_keyscan.py sk1   # 提示松开->回车，按住 SK1->回车
+py dm36\tools\debug\dm36_keyscan.py sk2
+py dm36\tools\debug\dm36_keyscan.py ptt
 ```
 
 它同时给出固件 `keys_read_buttons()` 的位、调用 `keys_read_keypad()` 的矩阵位、
@@ -281,7 +281,7 @@ py tools\debug\dm36_keyscan.py ptt
    记录按住时哪一行 / 哪一列被拉低，把该 (row,col) 加进 `BOARD_KEY_INDEX`，
    或把它映射成 `KEYS_BUTTON_SK1/SK2`。
 
-工具编译校验：`py -m py_compile tools\debug\dm36_keyscan.py` 通过。
+工具编译校验：`py -m py_compile dm36\tools\debug\dm36_keyscan.py` 通过。
 
 ### 8.4 修复落地原则
 

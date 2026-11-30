@@ -7,9 +7,9 @@ smallest and the largest value of the run are printed at the end, which is what 
 
 The symbol address comes from the ELF of the firmware that is flashed (--elf; the DM-36 build by default).
 
-  py dm36_volwatch.py                    20 s, a reading every 200 ms
-  py dm36_volwatch.py --secs 30           longer, for holding both ends
-  py dm36_volwatch.py --port /dev/ttyUSB1
+  py dm36/tools/debug/dm36_volwatch.py                    20 s, a reading every 200 ms
+  py dm36/tools/debug/dm36_volwatch.py --secs 30           longer, for holding both ends
+  py dm36/tools/debug/dm36_volwatch.py --port /dev/ttyUSB1
 """
 import argparse
 import os
@@ -18,8 +18,8 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.abspath(os.path.join(HERE, '..', '..'))
-sys.path.insert(0, HERE)
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, os.path.join(REPO, 'tools', 'debug'))
 from dm32dbg import Radio  # noqa: E402
 
 NM = os.path.join(REPO, 'toolchain', 'bin', 'csky-elfabiv2-nm')

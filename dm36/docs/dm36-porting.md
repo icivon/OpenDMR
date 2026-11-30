@@ -5,7 +5,7 @@
 
 > 本文只保留未确认、未解决的问题，以及实机验证步骤和复核命令。已确定、已修复的历史过程不再记录。
 >
-> 目标设备：DM36（HR_C7000 / CK803S，FD6818B，240×320 ST7789，无 GPS，无独立 P1/P2）。原厂寄存器、校准数据与蓝牙协议分析仍在 `docs/dm36-stock-firmware-analysis.md`、`docs/dm36-stock-fd6818-writes.md`。
+> 目标设备：DM36（HR_C7000 / CK803S，FD6818B，240×320 ST7789，无 GPS，无独立 P1/P2）。原厂寄存器、校准数据与蓝牙协议分析仍在 `dm36/docs/dm36-stock-firmware-analysis.md`、`dm36/docs/dm36-stock-fd6818-writes.md`。
 
 ## 1. 待实机验证
 
@@ -50,12 +50,30 @@
 
 有意不把 `*`/`#` 加成改值键的位置：卫星 PASS 页（`*` 切换 PASS / PASSES）、FM 收音机（`*` / `#` 搜台）、文本/号码输入、扫描、键位设置、主菜单 `*`/`#` 锁定。
 
-### 1.3 FM 收音机无声（固件侧已排除，硬件待确认）
+### 1.3 FM 收音机无声（已确认有 RDA5807A，引脚待定位）
 
-结论（2026-11-28）：RDA5807 读任何寄存器都返回 0，且 I2C 的 SDA 线（GPIOA pin 25）在输入模式下无上拉、恒为低——总线上没有芯片驱动。判定 DM36 这块板**没有 RDA5807，或引脚不是 `0x19`/`0x1A`**。
+结论（2026-11-30 拆机确认）：DM36 板上确有 **RDA5807A**，没有 BK1080。原来的“无芯片”判断错误；当前 `BOARD_PIN_FM_SDIO=0x19` / `BOARD_PIN_FM_SCLK=0x1A` 只是从 DM-32 继承的引脚，DM36 上没有得到芯片应答，因此真正的 I2C 引脚或总线外设仍待定位。
 
-- 功放侧已排除：音量 0 时收音机功放曾被 `rx_volume_audible()` 误关，已恢复 DM32 原始逻辑。
-- 待实机：确认主板上是否有 RDA5807 芯片、其 I2C 脚接到 SoC 哪两个 pin；若有，改 `board_dm36.h` 的 `BOARD_PIN_FM_SDIO` / `BOARD_PIN_FM_SCLK`。
+- 代码仍使用 RDA5807 后端（`src/drivers/rda5807.c`），没有引入 BK1080。
+- 收音机音量已接入音量旋钮：`REG05 VOLUME[3:0]` 跟随 0–100% 换算为 0–15，0% 同时静音。
+- 下一步：`board/dm36/fm_probe.c` 的 `dm36_fm_selftest` / `dm36_fm_probe` / `dm36_fm_i2c_scan` 在实机上找出 SDA/SCL 或硬件 I2C 地址，再改 `board_dm36.h` 的 `BOARD_PIN_FM_SDIO` / `BOARD_PIN_FM_SCLK`（或切换 I2C 总线实现）。
+
+实机命令（刷入当前 `src/build/opendmr_dm36_BFUV32.bin` 后）：
+
+```bash
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf fmr 0x00
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf call dm36_fm_selftest
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_selftest 3 --width 4
+
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf call dm36_fm_probe 0 0x22
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_probe_count 1 --width 4
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_probe_hits 16 --width 4
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_probe_ids 16 --width 4
+
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf call dm36_fm_i2c_scan
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_i2c_found 12 --width 4
+py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_i2c_count 1 --width 4
+```
 
 ### 1.4 音量旋钮（已实现，待实机确认开机行为）
 
@@ -210,15 +228,15 @@ Python 脚本保留 shebang 为第一行，版权/适配说明从第二行开始
 
 ### 文档
 
-- `docs/dm36-porting.md`
-- `docs/dm36-stock-firmware-analysis.md`
-- `docs/dm36-stock-fd6818-writes.md`
+- `dm36/docs/dm36-porting.md`
+- `dm36/docs/dm36-stock-firmware-analysis.md`
+- `dm36/docs/dm36-stock-fd6818-writes.md`
 
 ### 调试工具
 
-- `tools/debug/dm36_keyscan.py`
-- `tools/debug/dm36_keywatch.py`
-- `tools/debug/dm36_rfwatch.py`
+- `dm36/tools/debug/dm36_keyscan.py`
+- `dm36/tools/debug/dm36_keywatch.py`
+- `dm36/tools/debug/dm36_rfwatch.py`
 
 ## 4. 未解决问题汇总（2026-11-28）
 
@@ -259,7 +277,8 @@ I2C 的 ACK 判定被骗过了。
 - 启动时做芯片存在性检测（读 chip id，非 0x58xx 视为无芯片）：播错误音并退出界面，不再停在一个假收音机上。
 - 若日后查到真实引脚（改 `BOARD_PIN_FM_SDIO` / `BOARD_PIN_FM_SCLK` 或补上拉），把芯片打开后这两条自然不再触发。
 
-> 注意：这支代码**不可能**让这块板无芯片时出声。以上只保证"现象不再误导"。要真收音机，必须先确认硬件。
+> 注意：这是 2026-11-28 对“没有 RDA5807”的旧判断。2026-11-30 拆机已确认板上有 RDA5807A，因此下面的故障链只适用于
+> “当前引脚上没有芯片应答”的情况：噪声来源和 mute 行为仍然成立，但根因改为 I2C 引脚/总线未找到，而不是板上无芯片。
 | **蓝牙/LytLink 无应答** | UART2 寄存器可读写但硬件逻辑不工作（内部 loopback 失败）；原厂初始化序列已完整复现仍无效 | 量 UART2 TX/RX 引脚与模块供电 |
 | **FM 音质偏尖** | 原始鉴频无去加重，属固有特性 | 用户决定暂接受，长期体验后再定 |
 | **开头爆音** | 已从"很大"降到"小很多" | 用户决定长期体验后再定 |
@@ -303,7 +322,7 @@ I2C 的 ACK 判定被骗过了。
 
 ## 5. 调试工具与复核命令
 
-见第 2 节。本轮新增的原厂固件分析在 `docs/dm36-stock-firmware-analysis.md` 9.6 节。
+见第 2 节。本轮新增的原厂固件分析在 `dm36/docs/dm36-stock-firmware-analysis.md` 9.6 节。
 
 ### 4.5 蓝牙逆向的重要纠错（2026-11-28 晚）
 

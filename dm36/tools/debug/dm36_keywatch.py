@@ -7,7 +7,7 @@ This calls keys_read_keypad() / keys_read_buttons() on the radio over the cable
 and decodes the raw matrix bits with the same BOARD_KEY_INDEX() map as the
 firmware, so what you see is exactly what the firmware's input task sees.
 
-  .venv/bin/python tools/debug/dm36_keywatch.py --port /dev/ttyUSB0
+  .venv/bin/python dm36/tools/debug/dm36_keywatch.py --port /dev/ttyUSB0
 
 Requires the ELF of the firmware currently flashed: by default src/build/opendmr_dm36.elf,
 override with DM32_ELF. The radio must be on and running OpenDMR (not the bootloader).
@@ -27,10 +27,11 @@ import sys
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+REPO = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
+sys.path.insert(0, os.path.join(REPO, "tools", "debug"))
 import dm32dbg  # noqa: E402
 
-ELF = os.environ.get("DM32_ELF", os.path.join(HERE, "..", "..", "src", "build", "opendmr_dm36.elf"))
+ELF = os.environ.get("DM32_ELF", os.path.join(REPO, "src", "build", "opendmr_dm36.elf"))
 
 # keys.h / ui.h bit numbers -> names, from the DM-36 board map
 KEY_NAMES = {

@@ -157,7 +157,16 @@ static bool update(void)
     changed = (memcmp(&now, &status, sizeof(now)) != 0);
     status = now;
     frequency = status.frequency;
-    fm_broadcast_mute(squelch && (status.seeking || !status.station));
+#if BOARD_VOLUME_POT
+    // The receiver's own volume follows the knob, not just the amplifier and the channel's audio level.
+    fm_broadcast_set_volume(radio_volume_percent());
+#endif
+    bool mute = squelch && (status.seeking || !status.station);
+
+#if BOARD_VOLUME_POT
+    mute = mute || radio_analog_muted();
+#endif
+    fm_broadcast_mute(mute);
     return changed;
 }
 

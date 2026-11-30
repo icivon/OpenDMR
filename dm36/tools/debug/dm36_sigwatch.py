@@ -4,6 +4,8 @@
 Run it while a second radio transmits (or a call comes in): "sig" should rise, "lit" should go to 1 and the S meter
 follow. A "sig" that rises with "lit" still 0 points at the backlight; a "sig" that stays flat points at the receiver's
 readings (the meter and the screen both take their level from signal_shown).
+
+  .venv/bin/python dm36/tools/debug/dm36_sigwatch.py --elf src/build/opendmr_dm36.elf --port /dev/ttyUSB0
 """
 
 import argparse
@@ -11,7 +13,9 @@ import os
 import sys
 import time
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, os.path.join(REPO, 'tools', 'debug'))
 
 from dm32dbg import Radio, Symbols
 
