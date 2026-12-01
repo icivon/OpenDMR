@@ -36,6 +36,8 @@
 #include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
+#include "hw.h"
+#include "hal.h"
 #include "rda5807.h"
 #include "radio.h"
 #include "radio_hooks.h"
@@ -134,6 +136,13 @@ static void audio_amplifier(bool on)
 {
     radio_broadcast_amp(on);
 }
+
+#ifdef BOARD_PIN_FM_ENABLE
+static void fm_receiver_enable(bool on)
+{
+    gpio_output(BOARD_PIN_FM_ENABLE, !on);
+}
+#endif
 
 /* RDS */
 
@@ -301,12 +310,21 @@ bool fm_broadcast_start(uint16_t start_frequency)
 {
     uint16_t id;
 
+#ifdef BOARD_PIN_FM_ENABLE
+    fm_receiver_enable(true);
+#endif
     // The bus held low answers every write with a false ACK (the DM-36's SDA, docs/dm36-porting.md 4.1.1): a write
     // that "succeeds" proves nothing. The chip id is the only tell - 0x58xx for an RDA5807, 0 for nothing answering.
     if (!chip_read(REG_CHIPID, &id) || ((id & 0xFF00) != 0x5800)) {
+#ifdef BOARD_PIN_FM_ENABLE
+        fm_receiver_enable(false);
+#endif
         return false;
     }
     if (!chip_write(REG_CTRL, CTRL_SOFT_RESET)) {
+#ifdef BOARD_PIN_FM_ENABLE
+        fm_receiver_enable(false);
+#endif
         return false;
     }
     muted = true; // until the amplifier has started
@@ -345,6 +363,9 @@ void fm_broadcast_stop(void)
         is_on = false;
         seeking = false;
     }
+#ifdef BOARD_PIN_FM_ENABLE
+    fm_receiver_enable(false);
+#endif
 }
 
 bool fm_broadcast_is_on(void)

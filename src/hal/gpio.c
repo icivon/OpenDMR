@@ -93,6 +93,10 @@ void pins_init(void)
 #if BOARD_HAS_GPS
     gpio_output(BOARD_PIN_GPS_POWER, true); // GPS off (low = on): gps_set_enabled()
 #endif
+#ifdef BOARD_PIN_FM_ENABLE
+    gpio_set(BOARD_PIN_FM_ENABLE); // preload the inactive level before enabling this active-low output
+    gpio_output(BOARD_PIN_FM_ENABLE, true); // RDA5807 enable is active low; keep it off until FM is requested
+#endif
     gpio_output(PIN_SPI0_CS, true);
     gpio_output(BOARD_PIN_LNA_VHF, false);
     gpio_output(BOARD_PIN_LNA_UHF, false);
