@@ -77,9 +77,20 @@ static int16_t half[256]; // off the stack
 // started again after a transmission; [2] transmissions; [3] stops; [4] the stack never used (bytes, the least seen)
 volatile uint32_t afrx_debug[5] = {0, 0, 0, 0, UINT32_MAX};
 
-// the stack's bytes still as FreeRTOS filled them (0xA5) from its bottom
+// the stack's bytes still as FreeRTOS filled them (0xA5) from its bottom. Once a second: the walk over the unused
+// part took ~0.4 ms, every 1 ms with precise_clock 40 % of the CPU, the UI starved (the DMR scan at 4 steps a
+// second, #262). Bytes once written stay written, so the deepest use is still found, only later
+#define STACK_CHECK_MS 1000
+
 static void stack_check(void)
 {
+    static TickType_t last;
+    TickType_t now = xTaskGetTickCount();
+    if ((now - last) < pdMS_TO_TICKS(STACK_CHECK_MS)) {
+        return;
+    }
+    last = now;
+
     const uint8_t *p = (const uint8_t *)task_stack;
     uint32_t n = 0;
     while ((n < sizeof(task_stack)) && (p[n] == 0xA5)) {

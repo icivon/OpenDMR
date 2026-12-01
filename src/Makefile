@@ -33,7 +33,8 @@ CPU     := -mcpu=ck803s
 VOCODER := ../vocoder/c/ambe
 # P25 (p25-core, the p25/ submodule): its air interface and IMBE frame layer, built from there
 P25CORE := ../p25/c
-P25_SRCS := $(P25CORE)/p25/p25_fec.c $(P25CORE)/p25/p25_frame.c $(P25CORE)/imbe/imbe_frame.c \
+P25_SRCS := $(P25CORE)/p25/p25_fec.c $(P25CORE)/p25/p25_frame.c $(P25CORE)/p25/p25_tsbk.c $(P25CORE)/p25/p25_trunking.c \
+            $(P25CORE)/imbe/imbe_frame.c \
             $(P25CORE)/imbe/imbe_parms.c $(P25CORE)/imbe/imbe_dec.c $(P25CORE)/imbe/imbe_tables.c             $(P25CORE)/imbe/imbe_enc.c $(P25CORE)/imbe/imbe_ana.c $(P25CORE)/imbe/imbe_ana_tables.c
 INCDIRS := board $(VOCODER) $(P25CORE)/p25 $(P25CORE)/imbe config hal drivers dmr graphics graphics/fonts ui ui/text ui/widgets services app freertos/include freertos/portable/CK803
 CFLAGS  := $(CPU) $(BOARD_CFLAGS) $(addprefix -I,$(INCDIRS)) -O2 -Wall -ffunction-sections -fdata-sections -MMD -MP

@@ -319,7 +319,10 @@ static void RAM_CODE radio_task(void *arg)
 
         // 1. a new channel
         if (rs.has_new_channel) {
+            rs.p25_follow_pending = false;
             rfsm_event(&fsm, RFSM_CHANNEL, 0);
+        } else if (rs.p25_follow_pending) {
+            p25_follow_apply();
         }
 
         // 2. scanning a digital channel: a reading at every wake, the rest only once SAMPLE_MS has gone by
@@ -385,6 +388,7 @@ void radio_set_channel(const codeplug_channel_t *new_channel)
         rs.has_requested = valid;
         rs.channel_gen++;
         rs.has_new_channel = true;
+        rs.p25_follow_pending = false;
     }
     taskEXIT_CRITICAL();
     if (rs.has_new_channel) {
@@ -461,4 +465,32 @@ bool radio_get_channel(codeplug_channel_t *out)
 bool radio_channel_is_dmr(void)
 {
     return rs.has_requested && (rs.requested.mode == CODEPLUG_MODE_DMR);
+}
+
+bool radio_p25_follow_allowed(void)
+{
+    codeplug_channel_t channel;
+    return !rs.is_scanning && radio_get_channel(&channel) && channel.mode == CODEPLUG_MODE_P25 &&
+           (channel.flag4 & FLAG4_RX_ONLY);
+}
+
+bool radio_p25_follow_frequency(uint32_t frequency)
+{
+    if (!codeplug_frequency_is_valid(frequency) || !radio_p25_follow_allowed() || !rs.p25_running ||
+        rs.is_transmitting || rs.has_new_channel) {
+        return false;
+    }
+
+    taskENTER_CRITICAL();
+    if (!rs.has_requested || rs.requested.mode != CODEPLUG_MODE_P25 || !(rs.requested.flag4 & FLAG4_RX_ONLY) ||
+        rs.is_scanning || rs.is_transmitting || rs.has_new_channel) {
+        taskEXIT_CRITICAL();
+        return false;
+    }
+    rs.p25_follow_frequency = frequency;
+    rs.p25_follow_generation = rs.channel_gen;
+    rs.p25_follow_pending = true;
+    taskEXIT_CRITICAL();
+    radio_wake();
+    return true;
 }

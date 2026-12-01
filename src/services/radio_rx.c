@@ -370,6 +370,33 @@ static bool only_retuned(const codeplug_channel_t *next)
     return memcmp(&moved, next, sizeof(moved)) == 0;
 }
 
+void p25_follow_apply(void)
+{
+    uint32_t frequency;
+    uint32_t generation;
+    taskENTER_CRITICAL();
+    if (!rs.p25_follow_pending) {
+        taskEXIT_CRITICAL();
+        return;
+    }
+    frequency = rs.p25_follow_frequency;
+    generation = rs.p25_follow_generation;
+    rs.p25_follow_pending = false;
+    taskEXIT_CRITICAL();
+
+    if (!rs.p25_running || !rs.has_channel || rs.channel.mode != CODEPLUG_MODE_P25 ||
+        !codeplug_frequency_is_valid(frequency) || rs.is_transmitting || generation != rs.channel_gen) {
+        return;
+    }
+    if (frequency == rs.channel.rx_freq) {
+        return;
+    }
+    rs.channel.rx_freq = frequency;
+    lna(true, frequency);
+    trx_tune(frequency);
+    p25_radio_rx_retuned();
+}
+
 // The radio set up on a channel: the one asked for, or the beacon's frequency for a frame (radio_aprs.c)
 void tune_channel(const codeplug_channel_t *next, bool valid)
 {

@@ -605,7 +605,8 @@ static void draw_panel(int i, int tx)
         rows[r].removed = false;
     }
     // A channel with the frequencies hidden (display options): their room to the name; a VFO keeps them
-    rows[ROW_FREQ].removed = !p->vfo && extra_option(EXTRA_OPTION_HIDE_FREQUENCY);
+    rows[ROW_FREQ].removed =
+        !p->vfo && (extra_option(EXTRA_OPTION_HIDE_FREQUENCY) || extra_option(EXTRA_OPTION_HIDE_FREQUENCY_DW));
     int32_t name_height = layout_column(rows, ROWS, ROW_NAME, top + ROWS_TOP);
 
     // The path with a signal: a green bar on the left

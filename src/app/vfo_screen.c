@@ -1102,7 +1102,11 @@ static void draw(void)
         if (target.id != 0) {
             draw_text(VALUE_X, TONE_Y, target.name, &font_roboto20, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
         }
-        codeplug_text_nac(codeplug_p25_nac(v), buffer, sizeof(buffer));
+        char nac[12];
+
+        codeplug_text_nac(codeplug_p25_nac(v), nac, sizeof(nac));
+        // "CC": trunk following, the control channel heard (p25_radio_control_heard())
+        snprintf(buffer, sizeof(buffer), "%s%s", p25_radio_control_heard() ? "CC  " : "", nac);
         draw_text(FB_WIDTH - WIDGET_MARGIN, TONE_Y + 2, buffer, &font_roboto17, FONT_ALIGN_RIGHT,
                   THEME_COLOUR_TEXT_LABEL);
     } else if (v->mode == CODEPLUG_MODE_M17) {

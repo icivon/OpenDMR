@@ -486,4 +486,5 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_KEY_UNLOCK] = "Unlock",
     [TEXT_HIDE_FREQUENCY] = "Hide freq",
     [TEXT_ADD_TO_ZONE] = "Add to zone",
+    [TEXT_P25_TRUNK_FOLLOW] = "P25 trunking",
 };

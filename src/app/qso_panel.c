@@ -258,9 +258,17 @@ void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const 
 {
     dmr_call_t shown = {.source = call->src, .tg_or_pc = p25_call_tg_or_pc(call)};
     char nac_text[12];
+    char voice[12]; // trunk following: the voice channel's frequency, MHz (5 decimals only when needed)
 
     snprintf(nac_text, sizeof(nac_text), "NAC %03X", call->nac);
-    draw(&shown, "P25", NULL, NULL, channel_name, power, nac_text);
+    if (call->voice_freq % 10) {
+        snprintf(voice, sizeof(voice), "%lu.%05lu", (unsigned long)(call->voice_freq / 100000),
+                 (unsigned long)(call->voice_freq % 100000));
+    } else {
+        snprintf(voice, sizeof(voice), "%lu.%04lu", (unsigned long)(call->voice_freq / 100000),
+                 (unsigned long)((call->voice_freq % 100000) / 10));
+    }
+    draw(&shown, "P25", call->voice_freq ? voice : NULL, NULL, channel_name, power, nac_text);
 }
 
 // a call of a mode with callsigns (M17, YSF): src ("" not known yet: the mode's name shown dimmed), to, status_item

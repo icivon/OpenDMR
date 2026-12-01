@@ -1094,7 +1094,11 @@ static void draw(void)
     } else if (channel.mode == CODEPLUG_MODE_P25) {
         // P25: the talk group transmitted to (tx_target_apply()), the NAC on its line (not in the status bar: it is
         // long, and the status bar has the GPS and scan icons too)
-        codeplug_text_nac(codeplug_p25_nac(&channel), cc_text, sizeof(cc_text));
+        char nac[12];
+
+        codeplug_text_nac(codeplug_p25_nac(&channel), nac, sizeof(nac));
+        // "CC": trunk following, the control channel heard (p25_radio_control_heard())
+        snprintf(cc_text, sizeof(cc_text), "%s%s", p25_radio_control_heard() ? "CC  " : "", nac);
         panel.line_icon = ICONS_TALKGROUP;
         panel.line_right = cc_text;
         if (target.id != 0) {
