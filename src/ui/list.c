@@ -326,7 +326,9 @@ void ui_list_remember(uint16_t id, int32_t selected)
 
 static uint16_t list_id(const ui_list_t *l)
 {
-    return ui_list_id(text_en[l->title]);
+    const char *title = (l->title < TEXT_COUNT) ? text_en[l->title] : text(l->title);
+
+    return ui_list_id(title);
 }
 
 // Pushed: where the menu was left

@@ -8,7 +8,7 @@
 - DM36 的蓝牙功能由一颗独立的 **ET25SE 双模蓝牙音频模块**（易联易通 ELET）承担，主控 MCU 通过 **UART2 @ 115200 8N1** 用 AT 指令控制它。
 - BLE GATT / SPP / HFP 协议栈全部在模块内部，主控只看到 AT 命令和透传数据。原厂固件里**没有** UUID 字符串，也没有 BLE 协议栈代码，这一点已核实。
 - 三条链路可并发，原厂 `AT+CONN?` 一次返回三行，分别对应耳机、无线 PTT 和写频 APP。
-- 原厂固件 `DM36.NRFB.01.026` 中找到了完整的 AT 指令字符串池，与手册逐条吻合；本项目 `src/board/dm36/bluetooth.c` 已按这些指令实现了驱动，但 **PTT 按键/电量目前只记录为调试事件，未接入发射和 UI**，见第 10 节。
+- 原厂固件 `DM36.NRFB.01.026` 中找到了完整的 AT 指令字符串池；本项目已将 PTT 按键事件接入 UI 发射流程、电量显示接入菜单。由于 UART2 实机回环测试失败，模块交互仍未能在硬件上验证。
 
 ## 2. 资料来源
 
@@ -103,7 +103,7 @@
 - `AT+ADATA=00/01,<len>\r\n<data>` 可做主控 ↔ PTT 双向数据通信，单次 ≤200 字节。
 - 原厂菜单对应：`BT PTT Pair`（中文「智联 PTT」）、`PTT Pair`、`PTT Name`、`PTT BatVolt`、`PTTBATT`、`Connect PTT` / `Disconnect PTT`、`PTT No Linked!`、`Volt Empty!`，以及 `Bluetooth Vox`（中文「蓝牙声控」）。
 
-**本项目现状**：`bluetooth.c` 的 `handle_line()` 目前对 `PTTKEY` / `PTTBATT` / `HFREQ` 只调用 `store_event()` 存为开发信息（见 `bluetooth.c:310-315`），**尚未用于发射控制、电量显示或 VOX**。这是最主要的后续工作。
+**本项目现状**：`+PTTKEY` 会通过 `ui_post()` 注入 PTT 按下/松开事件；`+PTTBATT` 缓存百分比并在 PTT 菜单显示，选择电量项会发送 `AT+PTTBATT?`。`Bluetooth Vox` 菜单项控制 PTT 事件是否带 `UI_KEY_FROM_VOX`，影响 PTT 锁定行为；这不是音频电平触发的真正 VOX。以上逻辑已静态检查并编译，但 UART2 未通过硬件回环，尚未实机验证。
 
 ## 8. AT 指令参考（原厂固件实际使用）
 
@@ -143,51 +143,57 @@
 
 关键判断：固件中没有 `0xFFE1/FFE2/FFE3` 等 UUID 字符串，也没有 BLE 协议栈代码 → BLE 协议栈在 ET25SE 模块内部，主控只做 AT 控制，写频数据经 `AT+DATA=00` / `+DATA:00` 透传。
 
-## 10. 当前实现（2026-11-30 重构后）
+## 10. 当前实现（2026-12-01 原厂菜单精简后）
 
-代码已按本文分析重新开发并通过编译（`make BOARD=dm36`，无警告；DM-32 配置下语法检查也通过）。
+蓝牙菜单按原厂固件的可确认项目精简；以下状态以代码静态检查为准，UART2 硬件回环失败，不能据此认定模块端到端可用。
 
 | 文件 | 状态 |
 |---|---|
 | `src/board/dm36/bluetooth.h` | 完整 API：身份、增益、音频通道、耳机扫描连接、PTT、CPS 透传 |
-| `src/board/dm36/bluetooth.c` | 修正 `AT+AGHF` 语义（固定 AG=0，不再当音频开关）；配置加 `BTC1` magic 使旧布局失效；新增配对码、两个增益、两个音频通道开关、PTT 无锁设置；`CONN`/`DISC` 按 `AG`/`PTTKEYDEVICE`/`HOSTDEVICE` 后缀分别维护三条链路；`+PTTKEY` 经 `ui_post()` 注入 `UI_KEY_PTT`（走 tx_screen 的 TOT/提示音）；`+PTTBATT` 缓存并在菜单显示 |
+| `src/board/dm36/bluetooth.c` | 配置 magic 为 `BTC2`；`CONN`/`DISC` 按 `AG`/`PTTKEYDEVICE`/`HOSTDEVICE` 后缀维护三条链路；`+PTTKEY` 经 `ui_post()` 注入 `UI_KEY_PTT`；`+PTTBATT` 缓存并显示 |
 | `src/board/dm36/bluetooth_menu.h` | 标准 `ui_list_t` 菜单，文本 id 仍在 `TEXT_COUNT` 之外，不影响 DM-32 |
 | `src/app/menus.c` | 入口从 `UI_ITEM_SCREEN` 改为 `UI_ITEM_LIST`，指向 `bluetooth_menu` |
 | `src/Makefile` | DM-36 打包头改为 `BFUV36-V1`（原厂一致），DM-32 仍为 `BFUV32-V2` |
 
-**新菜单结构**（参照原厂「蓝牙 / 智联」菜单）：
+**菜单结构**（依据原厂固件字符串池中的 `BT On/Off`、`BT Pairing`、`BT Names`、增益/音频路由、配对码和 PTT 标签，删除非原厂的角色切换、电话控制、模块维护、调试信息等入口）：
+
+原厂文件 `C7000_DM36_NRFB_026_20261012.bin` 的字符串偏移 `0xB54C8–0xB55C0` 对应「智联开关、智联配对、智联广播名、智联 SPK/Mic 增益、智联下本机 SPK、智联或本机 MIC、智联配对码、智联 PTT」；`0xB5694` 起还有「搜索智联设备、可用智联设备、已配对智联设备、断开智联连接」以及 PTT 配对/电量/连接文案。
 
 ```
-蓝牙互联
-├─ 蓝牙开关              On/Off
-├─ 搜索耳机              触发 AT+SCAN=1
-├─ 蓝牙广播名            AT+LENAME，字母数字 ≤15
-├─ 配对码                AT+PIN，4~16 位数字
-├─ 耳机设备              扫描结果列表，选中即 AT+CONN
-├─ 断开耳机              AT+DISC
-├─ 音频设置
-│   ├─ 耳机音量          AT+SPKGAIN 15~30
-│   ├─ 麦克风增益        AT+MICGAIN 15~30
-│   ├─ 蓝牙+本机喇叭      AT+SPKEN
-│   └─ 蓝牙或本机麦       AT+MICEN
-├─ 无线 PTT
-│   ├─ PTT 配对          AT+LESCAN=2
-│   ├─ 断开 PTT          AT+LEDISC
-│   ├─ PTT 电量          +PTTBATT 百分比
-│   └─ PTT 无锁          PTTKEY 是否带 UI_KEY_FROM_VOX
-└─ 蓝牙信息              版本、广播名、地址、耳机/PTT 链路、电量、最后事件
+蓝牙
+├─ 蓝牙开关
+├─ 蓝牙配对
+│   ├─ 搜索设备          AT+SCAN=1（再次选择停止）
+│   ├─ 可用设备          扫描结果，选择后 AT+CONN
+│   └─ 断开蓝牙          AT+DISC
+├─ 蓝牙广播名            AT+LENAME，最多 15 位字母/数字
+├─ 智联 SPK 增益         AT+SPKGAIN，15–30
+├─ 智联 Mic 增益         AT+MICGAIN，15–30
+├─ 智联下本机 SPK        AT+SPKEN
+├─ 智联或本机 MIC        AT+MICEN
+├─ 配对码                AT+PIN，4–16 位数字
+└─ 智联 PTT
+    ├─ PTT 配对          AT+LESCAN=2
+    ├─ 连接 PTT          已记住地址时 AT+LESCAN=<MAC>，否则自动扫描
+    ├─ 断开 PTT          AT+LEDISC
+    ├─ PTT 电量          显示缓存百分比，选择时查询 AT+PTTBATT?
+    └─ 蓝牙声控          PTT 事件是否按 VOX 来源处理；不是音频 VOX
 ```
 
-配置以 `0x42544C54`（`"BTLT"`）存入 custom_data，新 magic `BTC1` 会让旧布局自动回退到默认值。DM-32 无蓝牙硬件，`bluetooth.c` 在非 `BOARD_DM36` 下编译为空；UART2 逻辑不要挪进共享的 `drivers/uart.c`。
+开关、名称、增益、音频路由、PIN 与 PTT 行为保存在 `0x42544C54`（`"BTLT"`）custom_data 块；当前配置 magic 为 `BTC2`。DM-32 无蓝牙硬件，`bluetooth.c` 在非 `BOARD_DM36` 下编译为空；UART2 逻辑不要挪进共享的 `drivers/uart.c`。
+
+**逐项静态检查结果**：所有可改项均连接到配置读写或相应 AT 命令；扫描响应按 `MAC,COD,RSSI,NAME` 解析并兼容旧式 `MAC,RSSI,NAME`；PTT 按键/电量响应接入 UI。原厂的 `PTT Name` 没有与当前可用 AT 接口相对应的名称编辑命令，因此不伪造此功能，也未保留手动 MAC 编辑入口。
+
+**实机状态**：这些操作依赖 UART2。当前工作区记录的 UART2 内部 loopback 仍失败，实机未收到模块响应，因此菜单命令、音频路由和 PTT 发射只能确认代码路径，不能宣称硬件功能已验证。此次未刷写新固件。
 
 编译命令：
 
 ```bash
 cd src
-make BOARD=dm36 CROSS=csky-elf-noneabiv2-
+make BOARD=dm36
 ```
 
-工具链位于 `toolchain/MinGW/csky-elf-noneabiv2-tools/bin`，需加入 `PATH`；生成 `build/opendmr_dm36_BFUV32.bin`（文件名沿用旧习惯，但内容已是 `BFUV36-V1` 头）。
+Makefile 默认使用 `csky-elfabiv2-` 前缀；Windows Git Bash 工具链目录和 PATH 配置见 [dm36-porting.md](./dm36-porting.md#21-构建)。生成 `build/opendmr_dm36_BFUV32.bin`（文件名沿用旧习惯，但内容已是 `BFUV36-V1` 头）。
 
 **隔离边界（已验证）**：
 
@@ -195,7 +201,7 @@ make BOARD=dm36 CROSS=csky-elf-noneabiv2-
 - 编译：`bluetooth.c` 整体包在 `#if defined(BOARD_DM36)` 内；DM32 下编译为空。
 - 引用点：`app/menus.c` 的 `#include` 和 `BT_TEXT_MENU` 入口、`ui/text/text.c` 的 include 和 `text()` 分流，全部有条件编译。
 - 板级钩子：`board_dm36.h` 定义 `BOARD_CPS_REPLY_OUT → bluetooth_cps_reply()`；`board.h` 在 DM32 下给出空实现，共享代码无需感知。
-- 实证：`make BOARD=dm32 BUILD=build_dm32` 完整编译链接通过；DM32 的 map 文件无 `bluetooth` 符号，ELF 中无 `BFDM36`、蓝牙菜单中文、`AT+AGHF`、`AT+LESCAN`、`PTTKEY`、`BTLT` 等字面量；DM36 产物中这些均存在。DM32 text 段 798,836 字节，DM36 806,868 字节。
+- 实证：`make BOARD=dm32 BUILD=build_dm32` 完整编译链接通过；本次 DM32 ELF 无 Bluetooth 符号，DM36 产物包含菜单与驱动。当前 text/data/bss：DM32 830,204 / 3,484 / 345,456 字节；DM36 840,420 / 3,444 / 346,336 字节。
 
 ## 11. 未解决问题清单
 
@@ -205,17 +211,17 @@ make BOARD=dm36 CROSS=csky-elf-noneabiv2-
 
 A 类 1–11 已全部实现并通过编译（2026-11-30），第 12 项受硬件限制，保留为待验证：
 
-1. ~~停止扫描~~ 已实现 `bluetooth_scan_stop()` → `AT+SCAN=0`；菜单「搜索耳机」按左键切换开始/停止，连接设备、关闭蓝牙时也发停止。
-2. ~~自动连最近耳机~~ 已实现 `AT+SCAN=2`，菜单「自动连接耳机」触发。
-3. ~~PTT 指定 MAC 绑定~~ 已实现 12 位十六进制输入屏幕 → `AT+LESCAN=<macaddr>`；连接上 PTT 后自动保存其 MAC。
-4. ~~BT2.0 音频名~~ 已实现 `AT+DNAME=`/`AT+DNAME?`，菜单「蓝牙音频名」可编辑，`READY` 时同步配置。
-5. ~~模拟增益~~ 已实现 `AT+HFMICGAIN=`，菜单「模拟增益」范围 0~14。
-6. ~~PTT 电量主动查询~~ 已实现 `AT+PTTBATT?`，PTT 菜单「刷新电量」触发。
-7. ~~重启/恢复出厂~~ 已实现 `AT+Z=1`/`AT+Z=2`，「模块维护」子菜单。
-8. ~~HF 从模式~~ 已实现 `AT+AGHF=0/1` 角色切换，以及 9 个 HF 电话控制指令（接听、挂断、末号重拨、语音助手、播放/暂停/停止、上一曲/下一曲）；**BLE-APP 语音模式 `AGHF=2` 未实现**（手册标注 TBD、通用固件不支持）。
-9. ~~从模式配对可见~~ 已实现 `AT+HFDISCOVER=0/1`，音频设置子菜单。
+1. ~~停止扫描~~ 已实现 `bluetooth_scan_stop()` → `AT+SCAN=0`；在配对子菜单选择「搜索设备」可开始/停止，连接设备或关闭蓝牙时也停止搜索。
+2. ~~自动连最近耳机~~ 驱动 API `bluetooth_auto_connect()` 保留，但已从原厂对齐菜单移除。
+3. ~~PTT 指定 MAC 绑定~~ 连接后自动保存已知 MAC；手动 MAC 编辑入口已从菜单移除，保留底层 API。
+4. ~~BT2.0 音频名~~ `AT+DNAME=`/`AT+DNAME?` 驱动支持，但不是原厂确认的菜单项，已移除编辑入口。
+5. ~~模拟增益~~ `AT+HFMICGAIN=` 驱动支持，但不是当前原厂对齐菜单项，已移除编辑入口。
+6. ~~PTT 电量主动查询~~ PTT 菜单的「PTT 电量」项目显示缓存值，选择时发送 `AT+PTTBATT?`。
+7. ~~重启/恢复出厂~~ `AT+Z=1`/`AT+Z=2` 不再暴露为菜单项。
+8. ~~HF 从模式~~ `AT+AGHF=0/1` 和 HF 电话命令不再暴露为菜单项，避免偏离原厂对讲机场景。
+9. ~~从模式配对可见~~ `AT+HFDISCOVER=0/1` 驱动支持，但已移除菜单入口。
 10. ~~ADATA 从→主~~ 已实现三通道 reply：按请求来源走 `DATA:00` / `ADATA:00` / `ADATA:01`，并新增 `bluetooth_adata_send()` 主动发送。
-11. ~~扫描结果只有 MAC~~ 已解析 `+SCAN:<MAC>,<COD>,<RSSI>,<NAME>`，设备列表显示名称、右侧显示 RSSI；全零 MAC 作为扫描结束标志（同时清 `scanning`）。
+11. ~~扫描结果只有 MAC~~ 已解析 `+SCAN:<MAC>,<COD>,<RSSI>,<NAME>`，忽略 COD 并显示名称/RSSI；兼容旧式 `MAC,RSSI,NAME`。扫描结束时清除扫描状态并刷新菜单。
 12. **主控侧音频路由（未实现，受硬件限制）**：DM36 上 `PIN_AUDIO_SW` / `PIN_AUDIO_AMP` / `PIN_MIC_MUT` 由 radio 服务按 FM/DMR 模式控制，`audio_switch()` 是 static，没有蓝牙专用 hook；ET25SE 的 LINE_IN/DAC_OUT 与对讲机音频节点的连接是 PCB 硬连线。代码里贸然操作这些 GPIO 会破坏正常的 FM/DMR 音频路径，因此「蓝牙+本机喇叭」「蓝牙或本机麦」保持只控制模块侧 `SPKEN`/`MICEN`，需要实机确认硬件是否天然满足需求后再决定是否加 hook。
 
 ### B. 需要实机验证的协议细节
@@ -238,15 +244,16 @@ A 类 1–11 已全部实现并通过编译（2026-11-30），第 12 项受硬�
 
 ### D. 交付与后续
 
-25. **没有实机测试**：全部只经过编译验证，未在 DM36 硬件上跑过。
+25. **模块端到端尚未验证**：UART2 内部 loopback 失败，实机未收到模块响应；菜单行为目前只确认代码路径和编译结果。
 26. **文件名**：DM36 产物仍叫 `*_BFUV32.bin`，内容是 `BFUV36-V1` 头，容易误导刷机的人。
 27. **配置迁移**：magic 从 `BTC1` 升到 `BTC2`（配置结构增加了音频名、模拟增益、角色、配对可见、PTT MAC），旧设置会失效，升级后需重新设置一次。
 28. **原厂状态机未还原**：如需精确复刻，可安装 capstone 后对字符串池引用处反汇编（当前环境未装）。
 
 ## 12. 代码层修复后的验证记录
 
-- `make BOARD=dm36 CROSS=csky-elf-noneabiv2-`：通过，**无警告**；text/data/bss = 810,592 / 4,220 / 346,560 字节。
-- DM32 配置下 `bluetooth.c` 语法检查通过（整体仍在 `#if defined(BOARD_DM36)` 内）。
-- 新菜单共 13 个主菜单项，3 个子列表（音频设置 7 项、无线 PTT 6 项、电话控制 9 项、模块维护 2 项）。
-- 新 API 见 `src/board/dm36/bluetooth.h`：`bluetooth_scan_stop()` / `bluetooth_auto_connect()` / `bluetooth_set_audio_name()` / `bluetooth_set_hf_mic_gain()` / `bluetooth_set_audio_role()` / `bluetooth_set_discoverable()` / `bluetooth_ptt_battery_query()` / `bluetooth_set_ptt_mac()` / `bluetooth_hf_command()` / `bluetooth_adata_send()` / `bluetooth_module_command()`。
+- **蓝牙菜单进入即重启（已修复）**：菜单标题使用 `TEXT_COUNT` 之外的扩展文本 ID，但通用列表记忆逻辑曾将标题直接用于索引 `text_en[]`，造成越界读取。列表 ID 现对内置标题继续使用稳定的英文文本，对扩展标题使用 `text()` 获取有效文本，避免越界且保留既有菜单位置行为。
+- 补充验证（2026-12-01）：P25 子模块对齐至 `a74450d` 后，DM36 与 DM32 全量构建通过。DM36 有 `store_event()` 字符串截断及链接器 RWX 警告；DM32 有既存未使用变量及 RWX 警告。
+- 本次逐项检查修复了串口响应未先 NUL 终止、扫描结果 COD/RSSI 字段错位、关闭蓝牙时停止扫描被跳过、未断开写频主机 BLE 链路、PIN 输入误用字母映射等问题；关闭时会断开已知的耳机、PTT 和主机链路。
+- 当前菜单：9 个主项，配对子菜单 3 项、PTT 子菜单 5 项；所有可改项均有对应配置/AT 回调。没有刷写本次构建固件，UART2 依赖的功能未作实机验证。
+- 驱动 API 见 `src/board/dm36/bluetooth.h`；自动连接、音频名、HF 电话控制、模块维护等接口仍在驱动层，但已不再由原厂对齐菜单暴露。
 - 下一步：按文档第 11 节 B/C/D 类做实机测试，重点先验证 AT 指令格式、PTT 注入发射和写频透传。

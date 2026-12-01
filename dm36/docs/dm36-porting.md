@@ -56,12 +56,13 @@
 
 - 代码仍使用 RDA5807 后端（`src/drivers/rda5807.c`），没有引入 BK1080。
 - 收音机音量已接入音量旋钮：`REG05 VOLUME[3:0]` 跟随 0–100% 换算为 0–15，0% 同时静音。
-- 下一步：`board/dm36/fm_probe.c` 的 `dm36_fm_selftest` / `dm36_fm_probe` / `dm36_fm_i2c_scan` 在实机上找出 SDA/SCL 或硬件 I2C 地址，再改 `board_dm36.h` 的 `BOARD_PIN_FM_SDIO` / `BOARD_PIN_FM_SCLK`（或切换 I2C 总线实现）。
+- **实机探测（2026-12-01，固件 `b0f37f2`）**：GPIO 自检得到 28 个可驱动候选脚（11, 12, 19, 23, 27–31, 38, 39, 42, 45, 48, 54, 56–61, 79, 82–87）；软件 I2C 对扫描在随机地址 `0x22` 和顺序地址 `0x20` 下均为 `fm_probe_count=0`、`fm_ack_count=0`、`fm_bogus_count=0`。因此当前 DM-32 继承的 GPIO 对和这些可用 GPIO 对都没有读到 RDA5807A。
+- 硬件 I2C2 扫描结果：`fm_i2c_count=0`、三个 `fm_i2c_found` 位图均为 0，`fm_i2c_ran=0x66`，最后一次 abort 为 `1`（地址 NACK）。扫描未识别任何设备，因此不能据此排除芯片接在其它硬件 I2C 控制器或复用脚上。
+- **结论**：FM 无声的直接原因是当前驱动无法读到芯片 ID（`0x58xx`），`fm_broadcast_start()` 因而不会初始化/调谐芯片。现有扫描没有找到实际总线，不能安全地猜测并更改引脚；下一步需根据原理图/PCB 网络或更完整的控制器与复用脚探测确认 SDA/SCL，再改 `board_dm36.h` 的 `BOARD_PIN_FM_SDIO` / `BOARD_PIN_FM_SCLK` 或切换总线实现。
 
 实机命令（刷入当前 `src/build/opendmr_dm36_BFUV32.bin` 后）：
 
 ```bash
-py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf fmr 0x00
 py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf call dm36_fm_selftest
 py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_selftest 3 --width 4
 
@@ -83,20 +84,25 @@ py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_i2c_count 1 --w
 
 ### 1.5 蓝牙 / LytLink
 
-DM36 主菜单末尾新增“蓝牙互联”，DM32 不出现该菜单。菜单项：
+DM36 主菜单末尾新增“蓝牙”，DM32 不出现。菜单按原厂固件的已确认项目精简：
 
-1. 蓝牙开关：软件开关，关闭时停止音频/连接与 CPS 透传。
-2. 蓝牙模式：主动 / 被动；选中该项按 `*` / `#` 切换并立即保存。
-3. 蓝牙名称：被动模式显示，主动模式隐藏；默认 `BFDM36`，只允许字母和数字，数字键循环输入，`#` 删除，绿键保存。
-4. 蓝牙地址：显示模块 `HOSTDEVICE` 上报的地址；未上报前显示 `None`。
-5. 设备列表：主动模式显示，进入后发 `AT+SCAN=1`，选择设备发 `AT+CONN=<addr>`。
-6. 蓝牙信息：开发调试页，显示版本、连接状态、开关、模式、名称、地址、最近事件。
+1. 蓝牙开关：保存软件开关；关闭时停止搜索、断开耳机和 PTT，并关闭自动连接/音频及丢弃后续 CPS 请求。
+2. 蓝牙配对：搜索耳机 `AT+SCAN=1`、显示扫描到的可用设备，选中后连接；另有断开操作。
+3. 蓝牙广播名：默认 `BFDM36`，最多 15 位字母/数字；`#` 删除，绿键保存。
+4. 智联 SPK/Mic 增益：分别调整 `AT+SPKGAIN` / `AT+MICGAIN`，范围 15–30。
+5. 智联下本机 SPK / 智联或本机 MIC：切换模块侧 `SPKEN` / `MICEN`。
+6. 配对码：4–16 位数字，保存后发送 `AT+PIN`。
+7. 智联 PTT：配对/连接、断开、电量查询及“蓝牙声控”选项。
 
-设置保存在 DM36 专属 `custom_data` 块 `"BTLT"`，不进 `settings_t`，不影响 DM32 的 108 字节布局。连接建立后发送 `AT+AGHF/SPKEN/MICEN/AUDIO=1`，断开或关闭时发送 `=0`。
+原厂未证实的音频角色、电话控制、模块维护、调试信息等菜单入口已删除；驱动底层保留的部分 AT API 不再提供 UI 入口。PTT MAC 在成功连接后自动记忆，不再要求手动编辑。设置保存在 DM36 专属 `custom_data` 块 `"BTLT"`，不进 `settings_t`，不影响 DM32 的 108 字节布局。
 
-#### 被动模式蓝牙 CPS 串口
+**逐项检查结果**：菜单项均有对应配置或 AT 命令回调；扫描列表解析 `MAC,COD,RSSI,NAME` 并兼容简化格式；PTT 按键事件接入 `UI_KEY_PTT`，电量响应会刷新界面。“蓝牙声控”仅控制 PTT 事件的 VOX 来源标记/防锁定行为，不是音频电平触发 VOX。以上是代码路径检查，不代表模块实测。
 
-被动模式下打开蓝牙开关，模块以 `BFDM36`（或已保存名称）等待电脑/手机连接。连接建立后，蓝牙串口的二进制载荷直接进入 OpenDMR 的 CPS 通道：
+**实机限制**：已有 UART2 内部 loopback 记录仍失败，未收到 ET25SE 模块响应。因而开关/配对/音频/PTT 等所有依赖模块回包的项目都还不能判定硬件可用；此次只做构建验证，未刷写新固件。
+
+#### BLE 写频 CPS 串口
+
+蓝牙开关打开后，模块以 `BFDM36`（或已保存名称）提供 BLE 写频连接。连接建立后，蓝牙串口的二进制载荷直接进入 OpenDMR 的 CPS 通道；此功能与菜单中已移除的 HFP 音频角色切换无关：
 
 ```text
 电脑/手机 --串口原始字节--> LytLink 模块 --+DATA:00,<n> 或 +ADATA:00/01,<n>--> 固件
@@ -133,7 +139,7 @@ HTML/JS 端只需发送与接收原始字节；帧封装由 LytLink 模块和固
 - 回复通道变量改为 `volatile`，避免蓝牙任务和 CPS 任务之间读到陈旧值。
 - 蓝牙请求会被打上 2 秒有效标记，`BOARD_CPS_REPLY_OUT` 只把对应的回复送回 LytLink；有线 CPS 的回复不再串到蓝牙。
 - 模块的 `READY` 上报会重新下发版本/增益/名称/自动连接命令，避免模块比电台晚启动时配置丢失。
-- 关闭蓝牙时用 `CONN` 中解析出的远端地址发送 `AT+DISC=<addr>`；PTT 仍由机器自身控制，未接入耳机 `PTTKEY`。
+- 关闭蓝牙时停止耳机扫描、用已知地址发送 `AT+DISC=<addr>`，并在 PTT 已连接时发送 `AT+LEDISC`；`+PTTKEY` 事件会通过 `ui_post()` 注入 `UI_KEY_PTT`，但尚未实机验证。
 
 待确认：
 
@@ -154,23 +160,23 @@ HTML/JS 端只需发送与接收原始字节；帧封装由 LytLink 模块和固
 
 ### 2.1 构建
 
-Git Bash 下：
+本仓库当前 Linux 工具链：
 
 ```bash
-cd /e/peng/OpenDMR/src
-export PATH="/e/peng/OpenDMR/toolchain/MinGW/msys/1.0/bin:/e/peng/OpenDMR/toolchain/MinGW/csky-elf-noneabiv2-tools/bin:$PATH"
-make clean
-make CROSS=csky-abiv2-elf- BOARD=dm36
+make -C src BOARD=dm36 CROSS=../toolchain/bin/csky-unknown-elf-
+make -C src BOARD=dm32 BUILD=build_dm32 CROSS=../toolchain/bin/csky-unknown-elf-
 ```
 
-DM32：
+Windows Git Bash / CDS 工具链：
 
 ```bash
-make clean
-make CROSS=csky-abiv2-elf-
+export PATH="$PWD/toolchain/MinGW/msys/1.0/bin:$PWD/toolchain/MinGW/csky-elfabiv2-tools/bin:$PATH"
+make -C src BOARD=dm36
 ```
 
-切换 `dm32` / `dm36` 前必须 `make clean`：`BOARD` 宏不在 `.d` 依赖里，不清理会链接到旧目标的对象文件。
+DM36 的 P25 trunk-following 依赖 `p25_tsbk` / `p25_trunking`；`p25` 子模块需在包含这些文件的 `a74450d` 或更新提交。此前的 `d87e52d` 缺少这些源文件，构建会报 `p25_trunking.h` 不存在或缺少 `p25_tsbk.o` 目标。
+
+若 DM32 与 DM36 共用同一 `BUILD` 目录，切换 `BOARD` 前必须 `make clean`：`BOARD` 宏不在 `.d` 依赖里；也可像上例给 DM32 使用独立的 `BUILD=build_dm32`。
 
 ### 2.2 调试
 
