@@ -25,9 +25,7 @@
 #include "keys.h"
 #include "trx_driver.h"
 
-/* RadioFoundry's DM-36 board setup routes PTA25/26 to GPIO for the broadcast I2C bus. */
-#undef BOARD_IO_DIPLEX1
-#define BOARD_IO_DIPLEX1 0xFFEFFE07UL
+/* Keep the inherited pin mux until the DM-36 override is verified against the audio GPIOs. */
 
 /* ---------------- microphone selector ----------------
  * PIN_MIC_MUT (0x2E, GPIOB bit 14) is inherited from the DM-32 map, where 1 sends the
@@ -81,9 +79,8 @@
 
 /* The power / volume pot is on ADC channel 0; its full travel measured 0 - 690. */
 #define BOARD_VOLUME_POT 1
-
-/* The calibrated HR_C7000 speaker DAC gain is too hot on this radio; leave 6 dB of receive headroom. */
-#define BOARD_RX_DAC_ATTENUATION_DB 6
+/* Calibrated mechanical minimum (reads 5-8); scale the remaining travel from true mute to 100%. */
+#define BOARD_VOLUME_ZERO_RAW 8
 
 /* The audio switch (0x2F, GPIOB bit 15) is inverted on this board against the DM-32: low is the FD6818's AF output
  * (analog FM, the broadcast receiver's external audio node), high is the baseband (the digital modes' PCM and the

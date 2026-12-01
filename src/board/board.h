@@ -27,6 +27,9 @@
 #ifndef BOARD_CPS_REPLY_OUT
 #define BOARD_CPS_REPLY_OUT(data, length) ((void)0)
 #endif
+#ifndef BOARD_VOLUME_ZERO_RAW
+#define BOARD_VOLUME_ZERO_RAW 0
+#endif
 
 /* Boards without LEFT / RIGHT may add their own keys for changing a value on
  * list-like screens. The default keeps the DM-32 code path byte-for-byte. */

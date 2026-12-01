@@ -70,13 +70,15 @@ Users: download the package from [Releases](../../releases) and follow the
    The default branch is `develop`, where development goes on; for the source of the releases add `-b main` (or
    `-b v<version>`). In a clone made without `--recursive`: `git submodule update --init` in the root.
 
-2. The toolchain (not in the repository): **Xuantie-800 GCC 13.3.0 (csky-elfabiv2)**, part of the C-Sky Development
+2. Toolchain: on Windows, use **Xuantie-800 GCC 13.3.0 (csky-elfabiv2)**, part of the C-Sky Development
    Suite (CDS) 5.2.21: download it (after registering) from
    <https://www.xrvm.cn/community/download?versionId=4498138066258563072>. Put the MinGW folder of the CDS into
    `toolchain/` in the repository root, so that there are `toolchain/MinGW/csky-elfabiv2-tools/bin` and
    `toolchain/MinGW/msys/1.0/bin` (make).
+   On Linux, if the local `toolchain/bin/csky-unknown-elf-*` toolchain is installed, the Makefile detects it
+   automatically; otherwise install a compatible toolchain and set `CROSS`.
 
-3. Put those two on the PATH and run `make` in `src/`:
+3. On Windows, put those two on the PATH and run `make` in `src/`:
 
    ```powershell
    $env:PATH = "$PWD\toolchain\MinGW\csky-elfabiv2-tools\bin;$PWD\toolchain\MinGW\msys\1.0\bin;$env:PATH"

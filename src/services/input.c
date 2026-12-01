@@ -202,7 +202,9 @@ static void input_task(void *arg)
             }
             // The potentiometer's full travel remeasured 0 - 690 (2026-11-28, min held at both ends); 632 and 251
             // were partial turns. 345 is half of 690, for rounding to the nearest of the 100 percentages.
-            uint32_t level = (((uint32_t)raw * 100u) + 345u) / 690u; // a percentage: 1 % steps
+            uint32_t raw_range = 690u - BOARD_VOLUME_ZERO_RAW;
+            uint32_t raw_level = (raw > BOARD_VOLUME_ZERO_RAW) ? (raw - BOARD_VOLUME_ZERO_RAW) : 0;
+            uint32_t level = ((raw_level * 100u) + (raw_range / 2u)) / raw_range; // a percentage: 1 % steps
 
             if (level > 100) {
                 level = 100;

@@ -199,23 +199,6 @@ uint8_t modem_rx_volume(void)
     return rx_volume_level;
 }
 
-uint8_t modem_rx_dac_gain(uint8_t calibrated_gain)
-{
-#if defined(BOARD_RX_DAC_ATTENUATION_DB) && BOARD_RX_DAC_ATTENUATION_DB > 0
-    uint8_t code = (uint8_t)(calibrated_gain & 0x3Fu);
-    int db = (code <= 31u) ? -(int)code : 64 - (int)code;
-
-    db -= BOARD_RX_DAC_ATTENUATION_DB;
-    if (db < -31) {
-        db = -31;
-    }
-    code = (uint8_t)((db <= 0) ? -db : 64 - db);
-    return (uint8_t)((calibrated_gain & 0x80u) | code);
-#else
-    return calibrated_gain;
-#endif
-}
-
 void modem_set_rx_volume(uint8_t level)
 {
 #if BOARD_VOLUME_POT
@@ -237,7 +220,7 @@ void modem_fm_receive(bool wide, uint8_t dac_gain)
     } else {
         AUDIO_CONTROL = 0x40;
     }
-    GCR_DACL = modem_rx_dac_gain(dac_gain); // the analog AF path needs the calibrated gain with board headroom
+    GCR_DACL = dac_gain; // the analog AF path needs the calibration value
     DAC_PD_CTRL |= BITSET(1);
     WORK_MODE = WORK_MODE_FM;
 }

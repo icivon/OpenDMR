@@ -64,12 +64,13 @@ DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](d
    默认分支是开发分支 `develop`；要发布版的源码加 `-b main`（或 `-b v<版本>`）。
    已经 clone 的，在根目录运行 `git submodule update --init`。
 
-2. 工具链（不在仓库里）：**玄铁 Xuantie-800 GCC 13.3.0（csky-elfabiv2）**，随 C-Sky Development Suite (CDS) 5.2.21
+2. 工具链：Windows 使用 **玄铁 Xuantie-800 GCC 13.3.0（csky-elfabiv2）**，随 C-Sky Development Suite (CDS) 5.2.21
    提供，注册后从 <https://www.xrvm.cn/community/download?versionId=4498138066258563072> 下载。
    把 CDS 自带的 MinGW 目录放到仓库根目录的 `toolchain/`，得到 `toolchain/MinGW/csky-elfabiv2-tools/bin` 和
    `toolchain/MinGW/msys/1.0/bin`（make）。
+   Linux 可使用本机 `toolchain/bin/csky-unknown-elf-*` 工具链（若已安装）；Makefile 会自动检测，否则需自行安装并设置 `CROSS`。
 
-3. 把这两个目录加到 PATH，在 `src/` 里运行 `make`：
+3. Windows 把这两个目录加到 PATH，在 `src/` 里运行 `make`：
 
    ```powershell
    $env:PATH = "$PWD\toolchain\MinGW\csky-elfabiv2-tools\bin;$PWD\toolchain\MinGW\msys\1.0\bin;$env:PATH"
