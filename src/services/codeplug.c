@@ -501,13 +501,12 @@ static void channel_to_codeplug(const codeplug_channel_t *channel, codeplug_chan
     uint8_t mode = codeplug_mode_for_frequency(channel->rx_freq, channel->mode);
 
     memcpy(stored, channel, CHANNEL_SIZE);
-    stored->mode = (codeplug_mode_is_digital(channel->mode) ? 1 : 0);
-    stored->opendmr_mode = (channel->mode == CODEPLUG_MODE_P25)    ? OPENDMR_MODE_P25
-                           : (channel->mode == CODEPLUG_MODE_NXDN) ? OPENDMR_MODE_NXDN
-                           : (channel->mode == CODEPLUG_MODE_M17)  ? OPENDMR_MODE_M17
-                           : (channel->mode == CODEPLUG_MODE_YSF)  ? OPENDMR_MODE_YSF
-                           : (channel->mode == CODEPLUG_MODE_DSTAR) ? OPENDMR_MODE_DSTAR
-                                                                   : 0; // FM, DMR: as the CPS writes it
+    stored->mode = (codeplug_mode_is_digital(mode) ? 1 : 0);
+    stored->opendmr_mode = (mode == CODEPLUG_MODE_P25)    ? OPENDMR_MODE_P25
+                           : (mode == CODEPLUG_MODE_NXDN) ? OPENDMR_MODE_NXDN
+                           : (mode == CODEPLUG_MODE_M17)  ? OPENDMR_MODE_M17
+                           : (mode == CODEPLUG_MODE_YSF)  ? OPENDMR_MODE_YSF
+                                                          : 0; // FM, DMR: as the CPS writes it
     for (uint8_t i = 1; i < ANALOG_MODES; i++) {
         if (analog_modes[i] == mode) {
             stored->opendmr_mode = (uint8_t)(OPENDMR_MODE_TAG | i);

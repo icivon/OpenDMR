@@ -970,8 +970,8 @@ static void draw_status_bar(const codeplug_channel_t *v)
 static const char *power_text(const codeplug_channel_t *v)
 {
     return (codeplug_mode_can_transmit(v->mode) && codeplug_frequency_can_transmit(v->tx_freq) &&
-            !codeplug_channel_rx_only(v))
-               ? bars_power_label(vfo_power(v))
+    !codeplug_frequency_is_shortwave(v->rx_freq))
+               ? bottom_bar_power_label(vfo_power(v))
                : text(TEXT_RX_ONLY);
 }
 
