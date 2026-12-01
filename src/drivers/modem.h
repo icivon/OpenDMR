@@ -45,7 +45,6 @@ void modem_set_frequency_calibration(bool valid, uint8_t osc_tune, uint16_t rx_a
 #define MODEM_MOD_SCALE_ONE 1024
 void modem_set_mod_scale(uint32_t scale);
 void modem_fm_receive(bool wide, uint8_t dac_gain); // dac_gain: GCR_DACL (factory_cal_rx_dac_gain())
-uint8_t modem_rx_dac_gain(uint8_t calibrated_gain); // board receive headroom applied to the calibrated line-out gain
 void modem_fm_transmit(bool wide, uint8_t mic_gain); // mic_gain: GCR_ADCL (settings.mic_gain_fm)
 void modem_fm_audio(bool on);                        // the received audio through to the DAC
 uint8_t modem_rx_volume(void);                       // the level the DMR engine must keep when it resets its gain

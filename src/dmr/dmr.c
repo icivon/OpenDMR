@@ -167,7 +167,7 @@ void dmr_enter(const codeplug_channel_t *channel)
 {
     dmr_compat_set_channel(channel);
     HRC7000SetDMRModemCalibration();
-    *GCR_DACL = modem_rx_dac_gain(factory_cal_rx_dac_gain()); // keep the calibrated gain below clipping
+    *GCR_DACL = factory_cal_rx_dac_gain(); // the factory gain; the knob scales the decoded PCM instead
     dmr_channel(channel);
 }
 
