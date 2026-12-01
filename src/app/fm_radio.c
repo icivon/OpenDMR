@@ -226,6 +226,9 @@ static void enter(void *arg)
     load();
     interrupted = false;
     heard = radio_channel_busy(); // busy already (a squelch always open): no call
+#if BOARD_VOLUME_POT
+    fm_broadcast_set_volume(radio_volume_percent());
+#endif
     if (fm_broadcast_is_on()) {
         fm_broadcast_pause(false); // back after a call
     } else if (!fm_broadcast_start(frequency)) {

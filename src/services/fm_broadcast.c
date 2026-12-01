@@ -92,6 +92,8 @@ static bool is_on = false;
 static bool seeking = false;
 static uint16_t seek_bits = 0; // CTRL_SEEK and its direction while seeking
 static bool muted = false;
+static bool requested_mute = false;
+static bool volume_mute = false;
 static uint16_t frequency = 999;
 static uint16_t volume_reg = VOLUME_VALUE; // REG05, with VOLUME[3:0] from the knob
 
@@ -285,12 +287,20 @@ static uint16_t ctrl(void)
     return CTRL_ON | (muted ? 0 : CTRL_DMUTE);
 }
 
-void fm_broadcast_mute(bool mute)
+static void update_mute(void)
 {
+    bool mute = requested_mute || volume_mute;
+
     if (is_on && (mute != muted)) {
         muted = mute;
-        chip_write(REG_CTRL, ctrl() | (seeking ? seek_bits : 0)); // a seek up goes on up
+        chip_write(REG_CTRL, ctrl() | (seeking ? seek_bits : 0));
     }
+}
+
+void fm_broadcast_mute(bool mute)
+{
+    requested_mute = mute;
+    update_mute(); // a seek up goes on up
 }
 
 void fm_broadcast_set_volume(uint8_t percent)
@@ -300,9 +310,11 @@ void fm_broadcast_set_volume(uint8_t percent)
     if (level > 15) {
         level = 15;
     }
+    volume_mute = (level == 0); // the chip's minimum setting is still audible; treat that quantized range as mute
     volume_reg = VOLUME_BASE | level;
     if (is_on) {
         chip_write(REG_VOLUME, volume_reg);
+        update_mute();
     }
 }
 

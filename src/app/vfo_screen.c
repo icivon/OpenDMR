@@ -35,7 +35,8 @@
  * Keys (as the main firmware on the DM-32):
  *   UP / DOWN, rotary   the chosen frequency one step up / down (held: repeat); SK2 + UP / DOWN (keymap.c) chooses
  *                       the RX (upper) or the TX (lower) one: in white, its step digit underlined, the one digits enter
- *   0 - 9               frequency entry (8 digits, xxx.xxxxx MHz; not 0 first); then the left key or the 8th digit
+ *   0 - 9               frequency entry (8 digits, xxx.xxxxx MHz; DM36 accepts a leading zero); then the left key or
+ *                       the 8th digit
  *                       sets it, LEFT deletes a digit, the right key cancels
  *   SK1 + SK2 held      shows the frequencies swapped (reverse repeater)
  *   left key            menu; held: VFO quick menu; SK2 + left key: channel details of the VFO
@@ -129,6 +130,9 @@ static unsigned step_of(const codeplug_channel_t *v)
 
 // The bands of the radio (codeplug_frequency_is_valid()), to go from the end of one to the next with the knob
 static const uint32_t band_edges[][2] = {
+#if defined(BOARD_DM36)
+    {DM36_SHORTWAVE_RX_MIN, DM36_SHORTWAVE_RX_MAX},
+#endif
     {10800000, 13699750}, {13700000, 18000000}, {20000000, 27997500}, {28000000, 52000000}};
 
 static codeplug_channel_t vfos[2];  // 2 x 64 bytes
@@ -385,6 +389,9 @@ static void step_frequency(int steps, bool tx_frequency)
     }
     v->rx_freq = rx;
     v->tx_freq = tx;
+    if (!editing_tx) {
+        v->mode = codeplug_mode_for_frequency(rx, v->mode);
+    }
     changed();
 }
 
@@ -400,6 +407,7 @@ static bool set_frequency(uint32_t frequency)
         v->tx_freq = frequency;
     } else {
         v->rx_freq = frequency;
+        v->mode = codeplug_mode_for_frequency(frequency, v->mode);
     }
     changed();
     return true;
@@ -412,9 +420,14 @@ static bool handle_entry(const ui_event_t *ev)
     uint8_t sides = (UI_MODIFIER_SK1 | UI_MODIFIER_SK2);
 
     if (!digit_entry_active(&entry)) {
-        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit <= 0) || (held & sides)) { // nothing under 100 MHz
+        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit < 0) || (held & sides)) {
             return false;
         }
+#if !defined(BOARD_DM36)
+        if (digit == 0) {
+            return false; // nothing under 100 MHz
+        }
+#endif
     } else if ((digit >= 0) && (held & sides)) {
         return true;
     } else if ((ev->type == UI_EVENT_KEY_RELEASE) &&
@@ -551,7 +564,7 @@ static void toggle_mode(void)
 {
     codeplug_channel_t *v = vfo();
 
-    v->mode = codeplug_mode_step(v->mode, 1);
+    v->mode = codeplug_mode_step_for_frequency(v->rx_freq, v->mode, 1);
     ui_key_beep((v->mode == CODEPLUG_MODE_FM) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY);
     changed();
 }
@@ -927,7 +940,8 @@ static void draw_status_bar(const codeplug_channel_t *v)
 // The power of the bottom bar; "Rx only" when the VFO can't transmit (AM, SSB, the aviation band)
 static const char *power_text(const codeplug_channel_t *v)
 {
-    return (codeplug_mode_can_transmit(v->mode) && codeplug_frequency_can_transmit(v->tx_freq))
+    return (codeplug_mode_can_transmit(v->mode) && codeplug_frequency_can_transmit(v->tx_freq) &&
+    !codeplug_frequency_is_shortwave(v->rx_freq))
                ? bottom_bar_power_label(vfo_power(v))
                : text(TEXT_RX_ONLY);
 }

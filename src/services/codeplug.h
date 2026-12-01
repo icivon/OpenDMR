@@ -86,6 +86,8 @@ static inline bool codeplug_mode_can_transmit(uint8_t mode)
 const char *codeplug_mode_name(uint8_t mode);  // "FM", "DMR", "AM", "USB", "LSB", "P25", "NXDN", "M17", "YSF"
 // the mode key's order: FM, AM, USB, LSB, DMR, P25, NXDN, M17, YSF
 uint8_t codeplug_mode_step(uint8_t mode, int direction);
+uint8_t codeplug_mode_for_frequency(uint32_t frequency, uint8_t mode);
+uint8_t codeplug_mode_step_for_frequency(uint32_t frequency, uint8_t mode, int direction);
 
 // A channel as stored (56 bytes), then two values worked out when it is read
 typedef struct {
@@ -368,7 +370,14 @@ int codeplug_set_all_power(uint8_t power);
 // The frequency (10 Hz) is in one of the bands of the radio (RADIO_HARDWARE_FREQUENCY_BANDS of the main firmware)
 bool codeplug_frequency_is_valid(uint32_t frequency);
 
-// ... and the radio may transmit there (not in the receive only aviation band, 108 - 137 MHz)
+// ... and the radio may transmit there (excluding receive-only bands)
 bool codeplug_frequency_can_transmit(uint32_t frequency);
+
+#if defined(BOARD_DM36)
+// Uncalibrated shortwave receive-only experiment, in 10 Hz units: 18-30 MHz.
+#define DM36_SHORTWAVE_RX_MIN 1800000UL
+#define DM36_SHORTWAVE_RX_MAX 3000000UL
+#endif
+bool codeplug_frequency_is_shortwave(uint32_t frequency);
 
 #endif

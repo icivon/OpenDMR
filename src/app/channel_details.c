@@ -323,7 +323,7 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
             apply_shift(direction);
             break;
         case ITEM_MODE: // FM, AM, USB, LSB, DMR (DMR is 12.5 kHz)
-            edit->mode = codeplug_mode_step(edit->mode, direction);
+            edit->mode = codeplug_mode_step_for_frequency(edit->rx_freq, edit->mode, direction);
             if ((edit->mode == CODEPLUG_MODE_DMR) || (edit->mode == CODEPLUG_MODE_NXDN) ||
                 (edit->mode == CODEPLUG_MODE_M17) || (edit->mode == CODEPLUG_MODE_YSF)) {
                 set_bit(&edit->flag4, FLAG4_BANDWIDTH_25K, false);
@@ -706,6 +706,7 @@ static bool entry_set(uint32_t value)
         return false;
     } else if (entry_item == ITEM_RX) {
         edit->rx_freq = value;
+        edit->mode = codeplug_mode_for_frequency(value, edit->mode);
     } else {
         edit->tx_freq = value;
     }
