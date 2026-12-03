@@ -71,6 +71,8 @@ void backlight_set_percent(int percent)
     }
 
     current_percent = percent;
+
+    BOARD_BACKLIGHT_CHANGED(); // DM-36: the DIPLEX0 writes above also touch the UART2 pad routing
 }
 
 int backlight_get_percent(void)

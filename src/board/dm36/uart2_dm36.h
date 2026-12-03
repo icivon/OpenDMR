@@ -16,5 +16,8 @@
 void uart2_init(uint32_t baud);
 void uart2_write(const uint8_t *data, uint32_t length);
 bool uart2_read(uint8_t *c);
+bool uart2_loopback_test(void); // MCR internal loopback with a register snapshot in uart2_regs[]
+void uart2_restore_mux(void);   // re-assert the UART2 pad routing after backlight_set_percent() touched DIPLEX0
+extern volatile uint32_t uart2_regs[10];
 
 #endif

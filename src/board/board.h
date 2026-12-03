@@ -33,6 +33,11 @@
 #ifndef BOARD_RX_DAC_ATTENUATION_DB
 #define BOARD_RX_DAC_ATTENUATION_DB 0
 #endif
+/* Called at the end of backlight_set_percent(). On the DM-36 the backlight's IO_DIPLEX0 bit 17 sits inside the
+ * range the stock UART2 routing clears; the hook re-asserts the UART2 pads after every brightness change. */
+#ifndef BOARD_BACKLIGHT_CHANGED
+#define BOARD_BACKLIGHT_CHANGED() ((void)0)
+#endif
 #ifndef BOARD_AMP_STOP_MS
 #define BOARD_AMP_STOP_MS 20
 #endif

@@ -24,6 +24,7 @@
 #include "dm36/bluetooth.h"
 #include "keys.h"
 #include "trx_driver.h"
+#include "dm36/uart2_dm36.h"
 
 /* Keep the inherited pin mux until the DM-36 override is verified against the audio GPIOs. */
 
@@ -64,6 +65,10 @@
 /* The RadioFoundry DM-36 board map identifies PTA29 as the broadcast tuner enable, active low.
  * Keep it off at boot and assert it before probing the RDA5807A. */
 #define BOARD_PIN_FM_ENABLE 0x1D
+
+/* backlight_set_percent() sets/clears IO_DIPLEX0 bit 17, inside the range the stock UART2 routing clears.
+ * Re-assert the UART2 pads (bits 13-16; 17 stays with the lamp) after every brightness change. */
+#define BOARD_BACKLIGHT_CHANGED() uart2_restore_mux()
 
 /* The microphone selector, level by level. With BOARD_MIC_MUT_INVERTED the analog modes drive 0 and the digital 1;
  * the digital modes' transmissions carry voice (proved with DMR), the FM one carries the breath alone. So the level

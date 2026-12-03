@@ -113,6 +113,7 @@ static volatile uint8_t cps_channel;
 static volatile bool cps_reply_expected;
 static bt_device_t devices[BT_MAX_DEVICES];
 static int device_count;
+static volatile bool module_seen; // any line received from the module: stops the startup re-handshake retries
 
 static bt_config_t config = {
     .magic = BT_CONFIG_MAGIC,
@@ -731,6 +732,7 @@ static void rx(uint8_t c)
             line[line_len] = '\0';
             remaining = parse_line(line);
             line_len = 0;
+            module_seen = true; // the module is talking: the startup retries are no longer needed
             if (remaining != 0) {
                 cps_data_len = 0;
                 cps_data_remaining = remaining;
@@ -750,12 +752,21 @@ static void bt_task(void *arg)
 {
     (void)arg;
 
+    // The module sends READY once, right after its own boot, which usually precedes uart2_init(). Missing that
+    // line used to leave the module unconfigured forever (no LENAME/HFDISCOVER: invisible to phones, and the
+    // scan menu had nothing set up). Until the first real line arrives, re-run the handshake every 3 s.
+    TickType_t next_try = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
+
     for (;;) {
         uint8_t c;
 
         if (uart2_read(&c)) {
             rx(c);
         } else {
+            if (!module_seen && config.enabled && (xTaskGetTickCount() >= next_try)) {
+                next_try = xTaskGetTickCount() + pdMS_TO_TICKS(3000);
+                apply_config();
+            }
             vTaskDelay(2);
         }
     }

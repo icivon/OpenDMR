@@ -69,7 +69,7 @@ LDFLAGS := $(CPU) -nostartfiles -Wl,--gc-sections -Wl,--undefined=serial_update_
 
 # dm36_fm_probe() is only reachable from the debug link, so gc-sections would drop it.
 ifeq ($(BOARD),dm36)
-LDFLAGS += -Wl,--undefined=dm36_fm_probe -Wl,--undefined=dm36_fm_i2c_scan -Wl,--undefined=dm36_fm_mux_sweep
+LDFLAGS += -Wl,--undefined=dm36_fm_probe -Wl,--undefined=dm36_fm_i2c_scan -Wl,--undefined=dm36_fm_mux_sweep -Wl,--undefined=uart2_loopback_test
 endif
 LIBS    := -lm -lc -lgcc
 
