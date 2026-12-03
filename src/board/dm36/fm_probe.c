@@ -25,8 +25,15 @@
  *     py tools/debug/dm32dbg.py mr fm_probe_ids 16 --width 4    -> CHIP ID returned by that pair
  *     py tools/debug/dm32dbg.py mr fm_ack_count 1 --width 4     -> pairs that acknowledged but read no valid ID
  *     py tools/debug/dm32dbg.py mr fm_ack_hits 32 --width 4     -> those pairs, and fm_ack_ids their reading
+ *     py tools/debug/dm32dbg.py mr fm_probe_skipped_low 1 --width 4
+ *                                                             -> pairs never tested: the lines stayed low
  *
- * addr is the 8-bit write address: 0x22 (default, random access) or 0x20 (sequential access).
+ *     py tools/debug/dm32dbg.py call dm36_fm_mux_sweep          -> bench only, see the sweep section
+ *     py tools/debug/dm32dbg.py mr fm_mux_sweep_done 1 --width 4
+ *     py tools/debug/dm32dbg.py mr fm_mux_hits 384 --width 4    -> (DIPLEX reg << 5) | bit, 32 words per register
+ *
+ * addr is the 8-bit write address: 0x22 (default, random access), 0x20 (sequential) or 0x33; the fixed pair
+ * (SCLK 0x1A, SDIO 0x19) is always tried at all three, the CHIP_ID address bit follows the crystal strap.
  */
 
 #include "hw.h"
@@ -35,6 +42,7 @@
 #define HALF_BIT_US       20 // about 25 kHz: slow enough that a loaded line has settled before it is sampled
 #define ADDRESS_RANDOM    0x22
 #define ADDRESS_SEQ       0x20
+#define ADDRESS_CHIP_ID   0x33 // the CHIP_ID address bit follows the crystal strap: 0x22, 0x20 and 0x33 cover it
 #define ADDRESS_RESERVED  0x7E // nothing answers here: the control that tells a device from a stuck-low line
 #define REG_CHIP_ID       0x00
 #define CHIP_ID_HIGH      0x58 // RDA5807 family
@@ -52,11 +60,13 @@ uint32_t fm_ack_hits[MAX_HITS];   // acknowledged but answered something else
 uint32_t fm_ack_ids[MAX_HITS];
 uint32_t fm_ack_count;
 uint32_t fm_bogus_count;          // pairs that also "acknowledged" the reserved address: no device behind them
+volatile uint32_t fm_probe_skipped_low; // pairs never tested: the lines stayed low (skipped, not "no answer")
 
 // Pads that belong to something else on this board. They are never driven: PTT would key the transmitter, the keypad
 // rows and columns (driven/sensed in turn) would look like a press, and the power-key sense would switch the radio off.
 static const uint8_t excluded[] = {
     16,                 // 0x10 PWR_SWCHECK
+    BOARD_PIN_PWR_SW,   // 0x11 the power latch, driven high to stay on: even a short low can switch the radio off
     BOARD_PIN_FM_ENABLE, // active-low RDA5807 enable, not an I2C candidate
     37, 41, 43,         // SK1, SK2, PTT
     71, 72, 73, 74, 75, // keypad rows (DM-36: 71-75)
@@ -120,6 +130,22 @@ static bool pin_can_drive(uint32_t pin)
     return high && !low;
 }
 
+// A pad the firmware already drives: its DDR/DR say nothing about the pad, so the test takes it over for its
+// three half-bit periods and puts both registers back. The FM pair (0x19/0x1A) is exactly such a pair: the
+// inherited GPIOA_DDR marks it output at boot, and skipping it hid the known bus from every earlier scan.
+static bool pin_can_drive_takeover(uint32_t pin)
+{
+    uint32_t ddr = GPIO_DDR(pin);
+    uint32_t dr = GPIO_DR(pin);
+    bool ok;
+
+    ok = pin_can_drive(pin);
+
+    GPIO_DDR(pin) = ddr;
+    GPIO_DR(pin) = dr;
+    return ok;
+}
+
 __attribute__((used)) void dm36_fm_selftest(void)
 {
     uint32_t saved_ren0 = IOMGR_REN_REG0;
@@ -132,16 +158,18 @@ __attribute__((used)) void dm36_fm_selftest(void)
     fm_selftest_count = 0;
 
     for (uint32_t pin = 0; pin < PIN_COUNT; pin++) {
-        // Pads the firmware already drives are left alone: their level says nothing and changing it would disturb
-        // whatever they control.
-        if (GPIO_DDR(pin) & GPIO_BIT(pin)) {
-            continue;
-        }
+        bool driven = (GPIO_DDR(pin) & GPIO_BIT(pin)) != 0;
+
         if (is_excluded(pin)) {
             continue;
         }
+        // Driven pads outside GPIOA are left alone: their level says nothing and changing them would disturb
+        // whatever they control. Inside GPIOA the FM pair lives, so a driven pad there is taken over and restored.
+        if (driven && pin >= 32) {
+            continue;
+        }
         pullup_set(pin, true);
-        if (pin_can_drive(pin)) {
+        if (driven ? pin_can_drive_takeover(pin) : pin_can_drive(pin)) {
             fm_selftest[pin >> 5] |= 1u << (pin & 31);
             fm_selftest_count++;
         }
@@ -277,7 +305,9 @@ static void probe_pair(uint32_t sclk, uint32_t sda, uint8_t address)
     delay_us(HALF_BIT_US * 4);
 
     // Without a high on both lines the ACK test would read a stuck low as an acknowledge (open or loaded board).
+    // Counted, not silent: "skipped" is a different answer from "tested, no device".
     if (!line_read(sda) || !line_read(sclk)) {
+        fm_probe_skipped_low++;
         return;
     }
 
@@ -309,6 +339,17 @@ static void probe_pair(uint32_t sclk, uint32_t sda, uint8_t address)
     fm_ack_count++;
 }
 
+// The known pair at every chip-id address: which one carries the CHIP_ID follows the crystal strap, so a chip
+// wired with the strap high answers at 0x20 or 0x33 while 0x22 NACKs.
+static void probe_fixed_pair(void)
+{
+    static const uint8_t addrs[] = {ADDRESS_RANDOM, ADDRESS_SEQ, ADDRESS_CHIP_ID};
+
+    for (uint32_t i = 0; i < sizeof(addrs) / sizeof(addrs[0]); i++) {
+        probe_pair(BOARD_PIN_FM_SCLK, BOARD_PIN_FM_SDIO, addrs[i]);
+    }
+}
+
 // Kept in the image by -Wl,--undefined=dm36_fm_probe (Makefile): only the debug link calls it.
 __attribute__((used)) void dm36_fm_probe(uint32_t sclk, uint32_t address)
 {
@@ -319,6 +360,7 @@ __attribute__((used)) void dm36_fm_probe(uint32_t sclk, uint32_t address)
     fm_probe_count = 0;
     fm_ack_count = 0;
     fm_bogus_count = 0;
+    fm_probe_skipped_low = 0;
 
     fm_receiver_enable(true);
     dm36_fm_selftest();
@@ -328,7 +370,10 @@ __attribute__((used)) void dm36_fm_probe(uint32_t sclk, uint32_t address)
     }
 
     if (sclk == 0 || sclk == BOARD_PIN_FM_SCLK) {
-        probe_pair(BOARD_PIN_FM_SCLK, BOARD_PIN_FM_SDIO, (uint8_t)address);
+        probe_fixed_pair();
+        if (address != ADDRESS_RANDOM && address != ADDRESS_SEQ && address != ADDRESS_CHIP_ID) {
+            probe_pair(BOARD_PIN_FM_SCLK, BOARD_PIN_FM_SDIO, (uint8_t)address);
+        }
     }
 
     for (uint32_t s = 0; s < PIN_COUNT; s++) {
@@ -349,6 +394,117 @@ __attribute__((used)) void dm36_fm_probe(uint32_t sclk, uint32_t address)
     IOMGR_REN_REG1 = saved_ren1;
     IOMGR_REN_REG2 = saved_ren2;
     fm_receiver_enable(false);
+}
+
+/* ---------------- the pin mux sweep ----------------
+ * BENCH ONLY, on an idle radio: this flips every bit of IO_DIPLEX0/1/2 in turn, which can disturb the LCD, the
+ * keypad rows and the audio path for the length of one chip-id read (a few ms). Each write is restored to the
+ * register's original value before the next bit, so the risk window of any one pad function is that single read.
+ *
+ * The fixed pair (SCLK 0x1A, SDIO 0x19) answers under the inherited DM-32 mux. If the RDA5807 needs some other
+ * DIPLEX bit set (or cleared) to reach the GPIO block, this finds the bit without any datasheet: a hit word per
+ * (register, bit) — bit 8: ACK with the bit set, bit 0: ACK with the bit cleared, bits 15/7: a valid 0x58xx chip
+ * id read in that state. FM_ENABLE stays asserted for the whole sweep; the three registers are recorded after it.
+ *
+ *     py tools/debug/dm32dbg.py call dm36_fm_mux_sweep
+ *     py tools/debug/dm32dbg.py mr fm_mux_sweep_done 1 --width 4   -> 1 when the sweep has finished
+ *     py tools/debug/dm32dbg.py mr fm_mux_hits 384 --width 4       -> index = (register << 5) | bit
+ *     py tools/debug/dm32dbg.py mr fm_mux_acked 1 --width 4        -> bits whose states got any ACK
+ *     py tools/debug/dm32dbg.py mr fm_mux_skipped_low 1 --width 4  -> states where the lines never rose
+ *     py tools/debug/dm32dbg.py mr fm_mux_diplex 3 --width 4       -> IO_DIPLEX0/1/2 after the sweep
+ */
+#define MUX_REG_COUNT 3
+
+volatile uint32_t fm_mux_sweep_done;
+uint32_t fm_mux_hits[PIN_COUNT]; // (register << 5) | bit: 0x0101 = ACK both ways, 0x8080 = chip id both ways
+uint32_t fm_mux_acked;
+uint32_t fm_mux_skipped_low;
+uint32_t fm_mux_diplex[MUX_REG_COUNT];
+
+static volatile uint32_t *mux_reg(uint32_t index)
+{
+    return (index == 0) ? &IO_DIPLEX0 : ((index == 1) ? &IO_DIPLEX1 : &IO_DIPLEX2);
+}
+
+// One chip-id read on the fixed pair at every chip-id address; 0xFFFF: nothing answered.
+static uint16_t fm_id_read(void)
+{
+    static const uint8_t addrs[] = {ADDRESS_RANDOM, ADDRESS_SEQ, ADDRESS_CHIP_ID};
+    uint16_t id;
+
+    pullup_set(BOARD_PIN_FM_SCLK, true);
+    pullup_set(BOARD_PIN_FM_SDIO, true);
+    gpio_input(BOARD_PIN_FM_SCLK);
+    gpio_input(BOARD_PIN_FM_SDIO);
+    delay_us(HALF_BIT_US * 4);
+
+    if (!line_read(BOARD_PIN_FM_SDIO) || !line_read(BOARD_PIN_FM_SCLK)) {
+        fm_mux_skipped_low++;
+        return 0xFFFF;
+    }
+    for (uint32_t i = 0; i < sizeof(addrs) / sizeof(addrs[0]); i++) {
+        if (read_register(BOARD_PIN_FM_SCLK, BOARD_PIN_FM_SDIO, addrs[i], REG_CHIP_ID, &id)) {
+            return id;
+        }
+    }
+    return 0xFFFF;
+}
+
+// The hit-word contribution of one mux state: an ACK sets bit 8 (bit set) / bit 0 (bit cleared), a chip id its
+// high byte too.
+static uint32_t fm_mux_state_probe(bool set)
+{
+    uint16_t id = fm_id_read();
+    uint32_t word;
+
+    if (id == 0xFFFF) {
+        return 0;
+    }
+    word = set ? 0x0100 : 0x0001;
+    if ((id >> 8) == CHIP_ID_HIGH) {
+        word |= set ? 0x8000 : 0x0080;
+    }
+    return word;
+}
+
+// Kept in the image by -Wl,--undefined=dm36_fm_mux_sweep (Makefile): only the debug link calls it.
+__attribute__((used)) void dm36_fm_mux_sweep(void)
+{
+    fm_mux_sweep_done = 0;
+    fm_mux_acked = 0;
+    fm_mux_skipped_low = 0;
+    for (uint32_t i = 0; i < PIN_COUNT; i++) {
+        fm_mux_hits[i] = 0;
+    }
+
+    fm_receiver_enable(true);
+
+    for (uint32_t r = 0; r < MUX_REG_COUNT; r++) {
+        volatile uint32_t *reg = mux_reg(r);
+        uint32_t original;
+
+        original = *reg;
+        for (uint32_t bit = 0; bit < 32; bit++) {
+            uint32_t word = 0;
+
+            *reg = original | BITSET(bit);
+            word |= fm_mux_state_probe(true);
+            *reg = original & ~BITSET(bit);
+            word |= fm_mux_state_probe(false);
+            *reg = original;
+
+            fm_mux_hits[(r << 5) | bit] = word;
+            if (word != 0) {
+                fm_mux_acked++;
+            }
+        }
+    }
+
+    for (uint32_t r = 0; r < MUX_REG_COUNT; r++) {
+        fm_mux_diplex[r] = *mux_reg(r);
+    }
+    fm_receiver_enable(false);
+    fm_mux_sweep_done = 1;
 }
 
 /* ---------------- the RTC's hardware I2C bus ----------------
