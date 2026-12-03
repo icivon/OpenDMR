@@ -187,6 +187,18 @@ extern trx_driver_t trx_dm36;
     do { if (is_analog()) { trx_af_out(!(on) && (carrier) && !radio_analog_muted()); } } while (0)
 #define BOARD_AMP_START_MS      120
 
+/* The DM-36's calibrated line-out gain is hot (aa65e8b's own measurement): the DAC/amplifier floor rides under
+ * the prompts and the digital voice (the regression of 8921047, which removed this and scaled the decoded PCM
+ * instead). Back to aa65e8b's 6 dB: the knob still reaches full level through the PCM scaling, the floor drops. */
+#define BOARD_RX_DAC_ATTENUATION_DB 6
+
+/* The path settle and the amplifier stop margins, measured on the bench like BOARD_AMP_START_MS. The DM-36's
+ * switch and amplifier settle slower (the 120 ms start is the evidence): until measured, give them one step up
+ * from the DM-32's 10 / 20 ms to take the edge off the beep's first and last clicks (docs/dm36-porting.md 4.1,
+ * the remaining 开头爆音). Re-measure and tune down if the beep's edges are clean with less. */
+#define BOARD_PATH_SETTLE_MS    20
+#define BOARD_AMP_STOP_MS       40
+
 /* A CPS request that came from the LytLink UART2 link is remembered in bluetooth.c; only that reply is
  * mirrored back, on the same DATA/ADATA channel as the request. Wired CPS replies stay on UART0. */
 #undef  BOARD_CPS_REPLY_OUT

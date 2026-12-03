@@ -24,6 +24,18 @@
 #ifndef BOARD_AMP_START_MS
 #define BOARD_AMP_START_MS 75
 #endif
+#ifndef BOARD_PATH_SETTLE_MS
+#define BOARD_PATH_SETTLE_MS 10
+#endif
+/* The receive DAC (GCR_DACL) headroom: the calibrated line-out gain less this many dB. The DM-36's factory
+ * value was measured too hot (aa65e8b): the DAC and amplifier floor came up with it, heard as a hiss under
+ * every prompt and under the digital voice. */
+#ifndef BOARD_RX_DAC_ATTENUATION_DB
+#define BOARD_RX_DAC_ATTENUATION_DB 0
+#endif
+#ifndef BOARD_AMP_STOP_MS
+#define BOARD_AMP_STOP_MS 20
+#endif
 #ifndef BOARD_CPS_REPLY_OUT
 #define BOARD_CPS_REPLY_OUT(data, length) ((void)0)
 #endif

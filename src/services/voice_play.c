@@ -57,9 +57,13 @@
 #include "radio_hooks.h"
 #include "voice_play.h"
 
-#define PATH_SETTLE_MS 10 // the audio path switched, silence into the FIFO, before the amplifier goes on
+// the audio path switched, silence into the FIFO, before the amplifier goes on
+// board hook: DM-32 10 ms, DM-36 to measure on the bench (the board map)
+#define PATH_SETTLE_MS BOARD_PATH_SETTLE_MS
 #define AMP_START_MS   BOARD_AMP_START_MS // board hook: DM-32 75 ms, DM-36 120 ms (the board map)
-#define AMP_STOP_MS    20 // the amplifier off, before the audio path switches back
+// the amplifier off, before the audio path switches back
+// board hook: DM-32 20 ms, DM-36 to measure on the bench (the board map)
+#define AMP_STOP_MS    BOARD_AMP_STOP_MS
 #define BLOCK          (MODEM_BEEP_BLOCK / 2) // samples a block
 
 enum { OFF, PATH, AMP, PLAY, STOP }; // the task's states
