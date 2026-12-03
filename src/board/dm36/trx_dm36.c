@@ -195,14 +195,15 @@ static void set_mic_gain(uint8_t gain)
 #endif
 }
 
-// The knob's 0 - 15 level on the DM-36: the generic fd68xx_set_volume() held Gain2 at 30 and moved only the low
-// nibble, so level 1 was already loud and the steps were not evenly spread (2026-11-28). Map the level through both
-// fields instead: Gain2 (bits 7:4) and the DAC nibble (bits 3:0) rise together, level 0 silent, level 15 full.
+// The knob's 0 - 15 level on the DM-36. Use RadioFoundry's measured DM-36 curve: hold the AF DAC at 1 and sweep
+// Gain2 from 3 upward. The speaker/AF gate provides true mute at level 0; 15 steps end at Gain2 59, leaving headroom.
 static void set_volume(uint8_t level)
 {
-    uint8_t v = (uint8_t)(level > 15 ? 15 : level);
+    uint8_t step = (uint8_t)(level > 15 ? 15 : level);
+    uint8_t index = (step == 0) ? 0 : (uint8_t)(step - 1);
+    uint8_t gain2 = (uint8_t)(3 + 4 * index);
 
-    trx_spi_write(0x48, (uint16_t)(0x3000u | ((uint16_t)v << 4) | v));
+    trx_spi_write(0x48, (uint16_t)(0xB001u | ((uint16_t)gain2 << 4)));
 }
 
 // The chip picks its band itself (as the FD6818B): the calibration byte in 0x40, no 0x1A

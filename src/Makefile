@@ -6,9 +6,15 @@
 #               firmware loader)
 #   make clean
 #
-# The toolchain (not in the repository, README "Building") in toolchain/MinGW/csky-elfabiv2-tools/bin, on the PATH or with CROSS=.
+# The Windows CDS toolchain may be on PATH; Linux builds use toolchain/bin when present.
 
-CROSS   ?= csky-elfabiv2-
+ifeq ($(origin CROSS),undefined)
+ifneq ($(wildcard ../toolchain/bin/csky-unknown-elf-gcc),)
+CROSS := ../toolchain/bin/csky-unknown-elf-
+else
+CROSS := csky-elfabiv2-
+endif
+endif
 CC      := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
 OBJDUMP := $(CROSS)objdump

@@ -5,12 +5,11 @@
  */
 
 /*
- * DM-36: find the RDA5807M and its I2C pins.
+ * DM-36: find the RDA5807 and its I2C pins.
  *
- * The FM pins inherited from the DM-32 map (SDIO 0x19, SCLK 0x1A) are wrong on this board: pad 25 reads LOW with its
- * internal pull-up on, i.e. something drags it down, and the chip's SDIO is high-impedance when idle. The board
- * traces cannot be probed, so the chip is asked directly: an RDA5807M acknowledges the I2C address and answers a read
- * of CHIP ID (register 0x00) with 0x58 in the high byte.
+ * The RadioFoundry DM-36 board map identifies SDIO 0x19, SCLK 0x1A and active-low enable 0x1D. The enable must be
+ * asserted before probing; the known bus pair is tested directly because the initial GPIO directions mark those pins
+ * as outputs, so the generic GPIO self-test skips them.
  *
  * Every pad first has to prove it is a controllable GPIO: one whose IO_DIPLEX still selects another function ignores
  * DDR and its EXT bit mirrors that function, which is how an earlier version produced false acknowledges.
@@ -58,6 +57,7 @@ uint32_t fm_bogus_count;          // pairs that also "acknowledged" the reserved
 // rows and columns (driven/sensed in turn) would look like a press, and the power-key sense would switch the radio off.
 static const uint8_t excluded[] = {
     16,                 // 0x10 PWR_SWCHECK
+    BOARD_PIN_FM_ENABLE, // active-low RDA5807 enable, not an I2C candidate
     37, 41, 43,         // SK1, SK2, PTT
     71, 72, 73, 74, 75, // keypad rows (DM-36: 71-75)
     49, 50, 51, 52,     // keypad columns (DM-36: GPIOB_EXT 20:17)
@@ -76,6 +76,11 @@ static bool is_excluded(uint32_t pin)
 static bool usable(uint32_t pin)
 {
     return pin < PIN_COUNT && (fm_selftest[pin >> 5] & (1u << (pin & 31))) != 0;
+}
+
+static void fm_receiver_enable(bool on)
+{
+    gpio_output(BOARD_PIN_FM_ENABLE, !on);
 }
 
 // Internal pull-ups are what lets a released line read high when the board has none.
@@ -315,10 +320,15 @@ __attribute__((used)) void dm36_fm_probe(uint32_t sclk, uint32_t address)
     fm_ack_count = 0;
     fm_bogus_count = 0;
 
+    fm_receiver_enable(true);
     dm36_fm_selftest();
 
     if (address == 0) {
         address = ADDRESS_RANDOM;
+    }
+
+    if (sclk == 0 || sclk == BOARD_PIN_FM_SCLK) {
+        probe_pair(BOARD_PIN_FM_SCLK, BOARD_PIN_FM_SDIO, (uint8_t)address);
     }
 
     for (uint32_t s = 0; s < PIN_COUNT; s++) {
@@ -338,6 +348,7 @@ __attribute__((used)) void dm36_fm_probe(uint32_t sclk, uint32_t address)
     IOMGR_REN_REG0 = saved_ren0;
     IOMGR_REN_REG1 = saved_ren1;
     IOMGR_REN_REG2 = saved_ren2;
+    fm_receiver_enable(false);
 }
 
 /* ---------------- the RTC's hardware I2C bus ----------------
@@ -424,10 +435,12 @@ __attribute__((used)) void dm36_fm_i2c_scan(void)
     fm_i2c_abort = 0;
     fm_i2c_ran = 0;
 
+    fm_receiver_enable(true);
     for (uint32_t address = 0x08; address < 0x78; address++) {
         if (i2c2_present((uint8_t)address)) {
             fm_i2c_found[address >> 5] |= 1u << (address & 31);
             fm_i2c_count++;
         }
     }
+    fm_receiver_enable(false);
 }

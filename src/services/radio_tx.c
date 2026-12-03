@@ -443,7 +443,8 @@ static bool in_band_limits(uint32_t frequency)
 // A frequency the radio may transmit on (the hardware's bands and the band limits of the settings)
 bool tx_frequency_ok(uint32_t frequency)
 {
-    return trx_locked() && codeplug_frequency_can_transmit(frequency) && in_band_limits(frequency);
+    return trx_locked() && !codeplug_frequency_is_shortwave(rs.channel.rx_freq) &&
+           codeplug_frequency_can_transmit(frequency) && in_band_limits(frequency);
 }
 
 radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
@@ -454,7 +455,7 @@ radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
     if (!valid) {
         return RADIO_TX_NO_CHANNEL;
     }
-    if (codeplug_channel_rx_only(c)) {
+    if ((c->flag4 & FLAG4_RX_ONLY) || codeplug_frequency_is_shortwave(c->rx_freq)) {
         return RADIO_TX_RX_ONLY;
     }
     if (!codeplug_mode_can_transmit(c->mode)) {

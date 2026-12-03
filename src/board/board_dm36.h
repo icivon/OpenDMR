@@ -25,6 +25,8 @@
 #include "keys.h"
 #include "trx_driver.h"
 
+/* Keep the inherited pin mux until the DM-36 override is verified against the audio GPIOs. */
+
 /* ---------------- microphone selector ----------------
  * PIN_MIC_MUT (0x2E, GPIOB bit 14) is inherited from the DM-32 map, where 1 sends the
  * mic to the FD6818 (analog FM) and 0 to the HR_C7000 modem (DMR and the other digital
@@ -59,6 +61,10 @@
  * stays unused. The sound is a flat discriminator (no de-emphasis): it is the link being proved, not the final tone. */
 #define BOARD_AF_FM_WORD 0x6943
 
+/* The RadioFoundry DM-36 board map identifies PTA29 as the broadcast tuner enable, active low.
+ * Keep it off at boot and assert it before probing the RDA5807A. */
+#define BOARD_PIN_FM_ENABLE 0x1D
+
 /* The microphone selector, level by level. With BOARD_MIC_MUT_INVERTED the analog modes drive 0 and the digital 1;
  * the digital modes' transmissions carry voice (proved with DMR), the FM one carries the breath alone. So the level
  * the digital modes use is the one that reaches a working microphone, and the analog modes take it too: the selector
@@ -73,6 +79,8 @@
 
 /* The power / volume pot is on ADC channel 0; its full travel measured 0 - 690. */
 #define BOARD_VOLUME_POT 1
+/* Calibrated mechanical minimum (reads 5-8); scale the remaining travel from true mute to 100%. */
+#define BOARD_VOLUME_ZERO_RAW 8
 
 /* The audio switch (0x2F, GPIOB bit 15) is inverted on this board against the DM-32: low is the FD6818's AF output
  * (analog FM, the broadcast receiver's external audio node), high is the baseband (the digital modes' PCM and the

@@ -50,18 +50,27 @@
 
 有意不把 `*`/`#` 加成改值键的位置：卫星 PASS 页（`*` 切换 PASS / PASSES）、FM 收音机（`*` / `#` 搜台）、文本/号码输入、扫描、键位设置、主菜单 `*`/`#` 锁定。
 
-### 1.3 FM 收音机无声（已确认有 RDA5807A，引脚待定位）
+### 1.3 FM 广播收音机（RDA5807A 可用）
 
-结论（2026-11-30 拆机确认）：DM36 板上确有 **RDA5807A**，没有 BK1080。原来的“无芯片”判断错误；当前 `BOARD_PIN_FM_SDIO=0x19` / `BOARD_PIN_FM_SCLK=0x1A` 只是从 DM-32 继承的引脚，DM36 上没有得到芯片应答，因此真正的 I2C 引脚或总线外设仍待定位。
+用户已确认 RDA5807A 供电正常，原厂固件和当前 OpenDMR 固件均可接收 FM 广播。较早的 I2C 探测曾未读到芯片 ID，但不能代表当前收音机功能不可用。广播音量百分比量化到芯片最低音量档时按静音处理（通常 0–3%）；4% 是首个有声档。此广播接收由 RDA5807A 实现，与 FD6818B 的短波实验分开。
 
-- 代码仍使用 RDA5807 后端（`src/drivers/rda5807.c`），没有引入 BK1080。
-- 收音机音量已接入音量旋钮：`REG05 VOLUME[3:0]` 跟随 0–100% 换算为 0–15，0% 同时静音。
-- 下一步：`board/dm36/fm_probe.c` 的 `dm36_fm_selftest` / `dm36_fm_probe` / `dm36_fm_i2c_scan` 在实机上找出 SDA/SCL 或硬件 I2C 地址，再改 `board_dm36.h` 的 `BOARD_PIN_FM_SDIO` / `BOARD_PIN_FM_SCLK`（或切换 I2C 总线实现）。
+拆机确认 DM36 板上有 **RDA5807A**。RadioFoundry 的 DM36 板级代码给出了可验证的候选连接：PTA25/26（GPIO `0x19`/`0x1A`）为软件 I2C，PTA29（`0x1D`）为低有效使能；其 GPIO 初始化还将 `IO_DIPLEX1` 设为 `0xFFEFFE07`，与本项目此前继承的 DM-32 值不同。
+
+- **实测更正（2026-12-01）**：用户确认 RDA5807A 供电正常，刷入 DM-36 原厂固件时收音机正常。硬件接收链在原厂配置下可用；OpenDMR 无芯片应答不能据此判定硬件故障，应优先对照原厂的使能、GPIO 复用和 I2C 初始化。
+- 本项目此前的 `b0f37f2` 探测在未打开 PTA29、且使用 DM-32 pinmux 时执行；通用 GPIO 扫描也会跳过已配置为输出的 `0x19`/`0x1A`。因此旧的无应答结果**不能排除**这组 FM 引脚，之前“总线仍未知”的结论需要重新实测。
+- `0xFFEFFE07` 曾作为 DM-36 的 pinmux 候选加入，但实机仍读不到芯片 ID；同时，切换 GPIOB bit 15/21 对音频嗡声没有影响。该覆盖已撤销，暂时沿用此前正常控制音频路径的 pinmux，避免未验证的 FM 配置干扰音频 GPIO。FM 的 PTA25/26 复用仍待确认。
+- 驱动仍使用 `src/drivers/rda5807.c` 的 RDA5807 接口。音量旋钮及芯片无应答时的错误处理保持不变。
+- **实机结果（2026-12-01）**：通过 `/dev/ttyUSB0` 用数据线升级刷入 `src/build/opendmr_dm36.bin`，207 个扇区写入并读回校验通过，电台重启后串口可响应。刷入后 `dm36_fm_probe 0 0x22` 未发现 `0x58xx` 芯片 ID；`dm36_fm_i2c_scan` 扫描 104 个地址也未发现应答设备。FM 仍未确认可用，当前引脚/使能映射假设尚未得到实机支持；需要继续核对 PCB 版本、引脚复用、电平及芯片供电。
+
+#### 1.3.1 FD6818B 短波接收实验（未校准）
+
+DM-36 VFO 只开放 18–30 MHz 短波实验频段，强制只接收。短波频率会自动限制为 USB/LSB；从其他模式调入短波时切到 USB，模式键只在 USB 与 LSB 间切换。基于 FD6818B 的 87–108 MHz 广播实验频段已移除；独立的 RDA5807A 广播接收功能保留。短波段没有 DM-36 射频前端或校准数据保证，需实机验证合成器锁定、信号强度和可懂度；不能据此宣称支持。
+
+VFO 上可直接输入 8 位频率，例如 `01800000` 调到 18 MHz、`03000000` 调到 30 MHz；DM-36 允许首位输入 0。用默认 `SK1 + *` 切换模式至 USB 或 LSB。改用旋钮调谐时，HF 频段使用 100 Hz 步进。
 
 实机命令（刷入当前 `src/build/opendmr_dm36_BFUV32.bin` 后）：
 
 ```bash
-py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf fmr 0x00
 py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf call dm36_fm_selftest
 py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_selftest 3 --width 4
 
@@ -83,20 +92,25 @@ py tools/debug/dm32dbg.py --elf src/build/opendmr_dm36.elf mr fm_i2c_count 1 --w
 
 ### 1.5 蓝牙 / LytLink
 
-DM36 主菜单末尾新增“蓝牙互联”，DM32 不出现该菜单。菜单项：
+DM36 主菜单末尾新增“蓝牙”，DM32 不出现。菜单按原厂固件的已确认项目精简：
 
-1. 蓝牙开关：软件开关，关闭时停止音频/连接与 CPS 透传。
-2. 蓝牙模式：主动 / 被动；选中该项按 `*` / `#` 切换并立即保存。
-3. 蓝牙名称：被动模式显示，主动模式隐藏；默认 `BFDM36`，只允许字母和数字，数字键循环输入，`#` 删除，绿键保存。
-4. 蓝牙地址：显示模块 `HOSTDEVICE` 上报的地址；未上报前显示 `None`。
-5. 设备列表：主动模式显示，进入后发 `AT+SCAN=1`，选择设备发 `AT+CONN=<addr>`。
-6. 蓝牙信息：开发调试页，显示版本、连接状态、开关、模式、名称、地址、最近事件。
+1. 蓝牙开关：保存软件开关；关闭时停止搜索、断开耳机和 PTT，并关闭自动连接/音频及丢弃后续 CPS 请求。
+2. 蓝牙配对：搜索耳机 `AT+SCAN=1`、显示扫描到的可用设备，选中后连接；另有断开操作。
+3. 蓝牙广播名：默认 `BFDM36`，最多 15 位字母/数字；`#` 删除，绿键保存。
+4. 智联 SPK/Mic 增益：分别调整 `AT+SPKGAIN` / `AT+MICGAIN`，范围 15–30。
+5. 智联下本机 SPK / 智联或本机 MIC：切换模块侧 `SPKEN` / `MICEN`。
+6. 配对码：4–16 位数字，保存后发送 `AT+PIN`。
+7. 智联 PTT：配对/连接、断开、电量查询及“蓝牙声控”选项。
 
-设置保存在 DM36 专属 `custom_data` 块 `"BTLT"`，不进 `settings_t`，不影响 DM32 的 108 字节布局。连接建立后发送 `AT+AGHF/SPKEN/MICEN/AUDIO=1`，断开或关闭时发送 `=0`。
+原厂未证实的音频角色、电话控制、模块维护、调试信息等菜单入口已删除；驱动底层保留的部分 AT API 不再提供 UI 入口。PTT MAC 在成功连接后自动记忆，不再要求手动编辑。设置保存在 DM36 专属 `custom_data` 块 `"BTLT"`，不进 `settings_t`，不影响 DM32 的 108 字节布局。
 
-#### 被动模式蓝牙 CPS 串口
+**逐项检查结果**：菜单项均有对应配置或 AT 命令回调；扫描列表解析 `MAC,COD,RSSI,NAME` 并兼容简化格式；PTT 按键事件接入 `UI_KEY_PTT`，电量响应会刷新界面。“蓝牙声控”仅控制 PTT 事件的 VOX 来源标记/防锁定行为，不是音频电平触发 VOX。以上是代码路径检查，不代表模块实测。
 
-被动模式下打开蓝牙开关，模块以 `BFDM36`（或已保存名称）等待电脑/手机连接。连接建立后，蓝牙串口的二进制载荷直接进入 OpenDMR 的 CPS 通道：
+**实机限制**：已有 UART2 内部 loopback 记录仍失败，未收到 ET25SE 模块响应。因而开关/配对/音频/PTT 等所有依赖模块回包的项目都还不能判定硬件可用；2026-12-01 已刷入当前 DM36 固件，但本次未复测蓝牙模块。
+
+#### BLE 写频 CPS 串口
+
+蓝牙开关打开后，模块以 `BFDM36`（或已保存名称）提供 BLE 写频连接。连接建立后，蓝牙串口的二进制载荷直接进入 OpenDMR 的 CPS 通道；此功能与菜单中已移除的 HFP 音频角色切换无关：
 
 ```text
 电脑/手机 --串口原始字节--> LytLink 模块 --+DATA:00,<n> 或 +ADATA:00/01,<n>--> 固件
@@ -133,7 +147,7 @@ HTML/JS 端只需发送与接收原始字节；帧封装由 LytLink 模块和固
 - 回复通道变量改为 `volatile`，避免蓝牙任务和 CPS 任务之间读到陈旧值。
 - 蓝牙请求会被打上 2 秒有效标记，`BOARD_CPS_REPLY_OUT` 只把对应的回复送回 LytLink；有线 CPS 的回复不再串到蓝牙。
 - 模块的 `READY` 上报会重新下发版本/增益/名称/自动连接命令，避免模块比电台晚启动时配置丢失。
-- 关闭蓝牙时用 `CONN` 中解析出的远端地址发送 `AT+DISC=<addr>`；PTT 仍由机器自身控制，未接入耳机 `PTTKEY`。
+- 关闭蓝牙时停止耳机扫描、用已知地址发送 `AT+DISC=<addr>`，并在 PTT 已连接时发送 `AT+LEDISC`；`+PTTKEY` 事件会通过 `ui_post()` 注入 `UI_KEY_PTT`，但尚未实机验证。
 
 待确认：
 
@@ -154,23 +168,25 @@ HTML/JS 端只需发送与接收原始字节；帧封装由 LytLink 模块和固
 
 ### 2.1 构建
 
-Git Bash 下：
+本仓库当前 Linux 工具链：
 
 ```bash
-cd /e/peng/OpenDMR/src
-export PATH="/e/peng/OpenDMR/toolchain/MinGW/msys/1.0/bin:/e/peng/OpenDMR/toolchain/MinGW/csky-elf-noneabiv2-tools/bin:$PATH"
-make clean
-make CROSS=csky-abiv2-elf- BOARD=dm36
+make -C src BOARD=dm36
+make -C src BOARD=dm32 BUILD=build_dm32
 ```
 
-DM32：
+若要指定其他工具链，可通过 `CROSS=/path/to/csky-unknown-elf-` 覆盖 Makefile 的自动检测。
+
+Windows Git Bash / CDS 工具链：
 
 ```bash
-make clean
-make CROSS=csky-abiv2-elf-
+export PATH="$PWD/toolchain/MinGW/msys/1.0/bin:$PWD/toolchain/MinGW/csky-elfabiv2-tools/bin:$PATH"
+make -C src BOARD=dm36
 ```
 
-切换 `dm32` / `dm36` 前必须 `make clean`：`BOARD` 宏不在 `.d` 依赖里，不清理会链接到旧目标的对象文件。
+DM36 的 P25 trunk-following 依赖 `p25_tsbk` / `p25_trunking`；`p25` 子模块需在包含这些文件的 `a74450d` 或更新提交。此前的 `d87e52d` 缺少这些源文件，构建会报 `p25_trunking.h` 不存在或缺少 `p25_tsbk.o` 目标。
+
+若 DM32 与 DM36 共用同一 `BUILD` 目录，切换 `BOARD` 前必须 `make clean`：`BOARD` 宏不在 `.d` 依赖里；也可像上例给 DM32 使用独立的 `BUILD=build_dm32`。
 
 ### 2.2 调试
 
@@ -242,43 +258,36 @@ Python 脚本保留 shebang 为第一行，版权/适配说明从第二行开始
 
 按"是否可软件解决"分类，记录当前仍待处理的问题。
 
-### 4.1 已确认是硬件/实机问题（软件无法解决）
+### 4.1 仍需实机验证 / 原厂固件对照
 
 | 问题 | 证据 | 需要的实机操作 |
 |---|---|---|
-| **FM 收音机只有噪声** | RDA5807 所有寄存器读 0；I2C SDA（pin 25）无上拉、恒低 | 确认主板有无 RDA5807、I2C 接到哪两个 pin |
+| **DM-36 FM 广播收音机** | RDA5807A 接收已实测可用；FD6818B 的 87–108 MHz 试验频段已移除 | 广播收听使用独立 RDA5807A；短波只测试 USB/LSB |
 
-#### 4.1.1 "没人声、只有不大的白噪音"的成因（2026-11-28 晚，代码侧分析）
+#### 4.1.1 "没人声、只有不大的白噪音"的成因（初次探测条件下的代码侧分析）
 
-现象：进 FM 收音机，没有人声，只有音量不大的白噪音；调台时噪声不变。
+现象：进 FM 收音机，没有人声，只有音量不大的白噪音；调台时噪声不变。初次扫描所见 SDA 低电平是在 DM-32 pinmux、未使能广播芯片的条件下取得，不能证明芯片总线线网本身被拉低；后续原厂固件可正常收音，进一步说明应优先查 OpenDMR 的控制路径。
 
-结论：**收音机芯片根本没在工作，那段噪声是 FD6818 的鉴频底噪**，屏幕之所以能停在收音机界面，是因为
-I2C 的 ACK 判定被骗过了。
+若广播芯片未被供电/使能或 I2C 仍未接通，芯片不会工作；此时听到的噪声可能来自 FD6818 鉴频路径，而不是 RDA5807。
 
-1. `rda5807.c` 的 ACK 判定是 `ack = !sda_read()`。DM36 上的 SDA（GPIO 0x19）**外部恒为低**
-   （无上拉/无芯片/被拉低），读回来恒为 0 → `ack` 恒为 **true**。于是每一次 `rda5807_write()` 都"成功"：
-   `fm_broadcast_start()` 的 soft reset 返回 true，屏幕正常打开，`chip_write()` 一个也不报错。
-2. 同一根线恒低，`rda5807_read()` 读回的数据**恒为 0**（历史取证：所有寄存器读 0）。芯片因此从未被配置：
-   不开机、不调谐、`DHIZ`/`DMUTE` 不置位，音频输出为零。
-3. 此时喇叭接在哪一路？模拟信道上 `audio_sw_fm = is_analog()` 为真，`audio_switch()` 把开关放在
+1. 若 SDA 实际被拉低，`rda5807.c` 的 ACK 判定 `ack = !sda_read()` 会把低电平当作 ACK；但 `fm_broadcast_start()` 还会校验芯片 ID（`0x58xx`），读不到 ID 会拒绝启动。
+2. 芯片未工作时，喇叭可能仍接在 FD6818 路径。模拟信道上 `audio_sw_fm = is_analog()` 为真，`audio_switch()` 把开关放在
    **FD6818 侧**，而 `radio_broadcast_amp(true)` 里 `rs.has_channel && !is_analog()` 为假，不做任何切换。
    FD6818 仍在原信道上、`0x47 = 0x6943`（鉴频），于是它的**鉴频白噪**直接进功放——这就是听到的"白噪音"。
    它的音量只由 `0x48`（旋钮）决定，所以"不大"；与调台无关（调的是不存在的 RDA5807）。
-4. 数字信道上 `audio_sw_broadcast` 会先 `trx_dmr_af(false)`，噪声小一些，但也只说明这条路是干净的；
+3. 数字信道上 `audio_sw_broadcast` 会先 `trx_dmr_af(false)`，噪声小一些，但也只说明这条路是干净的；
    没有芯片，两个信道都不可能有人声。
 
-判据（下次上机 30 秒可判）：调台时噪声**毫无变化**；读 chip id 寄存器（0x00）不是 0x58xx；SDA 恒低。
-三条任一成立即确认无芯片/引脚不对。
+复测时须先确认 PTA25/26 的 IO mux 并使能 PTA29，再判断芯片 ID、SDA 状态与调台响应；旧结果不适用。
 
 代码侧能做的（本轮已做，见 4.2 表新增项）：
 
 - FM 收音机开启时**静音 FD6818 的 AF**（`0x47 = 0x6040`）并关音频开关通路，不再让鉴频底噪冒充收音机。
   这样无芯片时是**完全静音**，用户一眼能判断"没工作"，而不是误以为"有台但没声"。
 - 启动时做芯片存在性检测（读 chip id，非 0x58xx 视为无芯片）：播错误音并退出界面，不再停在一个假收音机上。
-- 若日后查到真实引脚（改 `BOARD_PIN_FM_SDIO` / `BOARD_PIN_FM_SCLK` 或补上拉），把芯片打开后这两条自然不再触发。
+- 若当前引脚/使能假设不成立，再依据新固件探测结果和 PCB 网络调整 `BOARD_PIN_FM_SDIO` / `BOARD_PIN_FM_SCLK`。
 
-> 注意：这是 2026-11-28 对“没有 RDA5807”的旧判断。2026-11-30 拆机已确认板上有 RDA5807A，因此下面的故障链只适用于
-> “当前引脚上没有芯片应答”的情况：噪声来源和 mute 行为仍然成立，但根因改为 I2C 引脚/总线未找到，而不是板上无芯片。
+> 注意：以上历史分析是在旧 pinmux / 未使能广播芯片时形成的；旧扫描无应答不能证明 I2C 引脚错误。RadioFoundry DM-36 的引脚复用方案仍需实机验证，当前代码保留低有效使能，但未应用其 pinmux 覆盖。
 | **蓝牙/LytLink 无应答** | UART2 寄存器可读写但硬件逻辑不工作（内部 loopback 失败）；原厂初始化序列已完整复现仍无效 | 量 UART2 TX/RX 引脚与模块供电 |
 | **FM 音质偏尖** | 原始鉴频无去加重，属固有特性 | 用户决定暂接受，长期体验后再定 |
 | **开头爆音** | 已从"很大"降到"小很多" | 用户决定长期体验后再定 |

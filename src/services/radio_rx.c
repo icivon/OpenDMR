@@ -178,12 +178,24 @@ static volatile bool audio_sw_fm = false;
 static volatile bool audio_sw_broadcast = false;
 // The volume knob's level: the analog receive level (0x48) and, through modem_set_rx_volume(), the digital modes' PCM
 // scaling (a percentage, 0 - 100, on the DM-36; 0 - 15 elsewhere). The knob sets it, the mode-independent way.
-static uint8_t rx_vol_target;
+static volatile uint8_t rx_vol_target;
 // Once the knob has reported its position the analog setup must not overwrite 0x48 with the factory value: that put
 // the volume back to the calibration (13) at every channel change (2026-11-28).
-static bool rx_vol_set;
+static volatile bool rx_vol_set;
 
 static void RAM_CODE audio_amp(bool on);
+
+static void RAM_CODE audio_amp_update(void)
+{
+#if BOARD_VOLUME_POT
+    bool receive = rs.audio_needs_amp && (!rx_vol_set || (rx_vol_target != 0));
+#else
+    bool receive = rs.audio_needs_amp;
+#endif
+
+    gpio_output(PIN_AUDIO_AMP,
+                PIN_AUDIO_AMP_LEVEL(receive || rs.beep_needs_amp || rs.broadcast_needs_amp));
+}
 
 // The analog receive level (0x48) takes 0 - 15: the DM-36's percentage quantises to it, the PCM scaling keeps it
 static uint8_t analog_level(uint8_t level)
@@ -232,6 +244,9 @@ static void apply_knob_volume(uint8_t level)
         trx_af_out(!beep_path && !radio_analog_muted());
         audio_amp(!radio_analog_muted());
     }
+    // Digital PCM is scaled to zero at level 0, but its DAC/amp noise remains unless the receive amp is gated too.
+    // Prompts keep their independent amp request, so key and boot beeps still work at volume 0.
+    audio_amp_update();
 #endif
 }
 
@@ -246,7 +261,7 @@ static void RAM_CODE audio_amp(bool on)
 {
     taskENTER_CRITICAL();
     rs.audio_needs_amp = on;
-    gpio_output(PIN_AUDIO_AMP, PIN_AUDIO_AMP_LEVEL(rs.audio_needs_amp || rs.beep_needs_amp || rs.broadcast_needs_amp));
+    audio_amp_update();
     taskEXIT_CRITICAL();
 }
 
@@ -952,7 +967,7 @@ void RAM_CODE radio_dmr_audio(bool on)
     uint32_t psr = irq_save();
 
     rs.audio_needs_amp = on;
-    gpio_output(PIN_AUDIO_AMP, PIN_AUDIO_AMP_LEVEL(rs.audio_needs_amp || rs.beep_needs_amp || rs.broadcast_needs_amp));
+    audio_amp_update();
     irq_restore(psr);
 }
 
@@ -969,7 +984,7 @@ void radio_beep_amp(bool on)
 {
     taskENTER_CRITICAL();
     rs.beep_needs_amp = on;
-    gpio_output(PIN_AUDIO_AMP, PIN_AUDIO_AMP_LEVEL(rs.audio_needs_amp || rs.beep_needs_amp || rs.broadcast_needs_amp));
+    audio_amp_update();
     taskEXIT_CRITICAL();
 }
 
@@ -999,7 +1014,7 @@ void radio_broadcast_amp(bool on)
     }
     taskENTER_CRITICAL();
     rs.broadcast_needs_amp = on;
-    gpio_output(PIN_AUDIO_AMP, PIN_AUDIO_AMP_LEVEL(rs.audio_needs_amp || rs.beep_needs_amp || rs.broadcast_needs_amp));
+    audio_amp_update();
     taskEXIT_CRITICAL();
     if (!on && audio_sw_broadcast) {
         vTaskDelay(pdMS_TO_TICKS(BROADCAST_AMP_STOP_MS));
