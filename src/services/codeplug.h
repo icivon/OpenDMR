@@ -129,6 +129,19 @@ typedef struct {
 #define CODEPLUG_P25_NAC_DEFAULT 0x293 // the P25 default
 #define CODEPLUG_P25_NAC_RX_ANY  0xF7E // receive: any NAC (0xF7F too, the repeater's)
 #define CODEPLUG_P25_NAC_MAX     0xFFF
+// A P25 trunked system's control channel (channel details, P25 trunking): trunk following takes its grants
+// (p25_radio.c), it never transmits. flag3 (byte 50), used by nothing else; the CPS keeps it
+#define CODEPLUG_FLAG3_P25_TRUNK 0x01
+#define CODEPLUG_FLAG4_RX_ONLY   0x04
+static inline bool codeplug_channel_p25_trunk(const codeplug_channel_t *channel)
+{
+    return (channel->mode == CODEPLUG_MODE_P25) && (channel->flag3 & CODEPLUG_FLAG3_P25_TRUNK);
+}
+// Never transmits: RX only, or a P25 control channel
+static inline bool codeplug_channel_rx_only(const codeplug_channel_t *channel)
+{
+    return (channel->flag4 & CODEPLUG_FLAG4_RX_ONLY) || codeplug_channel_p25_trunk(channel);
+}
 static inline uint16_t codeplug_p25_nac(const codeplug_channel_t *channel)
 {
     if ((channel->unused2 & 0xF0) != 0xA0) {

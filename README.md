@@ -69,6 +69,9 @@ DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](d
    把 CDS 自带的 MinGW 目录放到仓库根目录的 `toolchain/`，得到 `toolchain/MinGW/csky-elfabiv2-tools/bin` 和
    `toolchain/MinGW/msys/1.0/bin`（make）。
 
+   `make` 会检查镜像是 CK803S 代码，否则报错停下（`make check-cpu`）：没有 `csky-elfabiv2-gcc` 驱动的工具链会丢掉
+   `-mcpu` 和 multilib，链上 ck810 的 libc，电台启动不了。`ALLOW_WRONG_CPU=1` 把检查降为警告（确有其他目标时用）。
+
 3. 把这两个目录加到 PATH，在 `src/` 里运行 `make`：
 
    ```powershell
@@ -95,7 +98,7 @@ DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](d
 
 ## 分支和发布
 
-- **`develop`**：开发分支，改动都合并到这里（贡献请向 `develop` 提 Pull Request）；
+- **`develop`**：开发分支，改动都合并到这里（贡献请先读 [CONTRIBUTING.zh.md](CONTRIBUTING.zh.md)：用本仓库的工具链编译、在电台上测过，再向 `develop` 提 Pull Request）；
 - **`main`**：只用于发布，`develop` 测试好以后合并进来，每次发布在 `main` 上打 tag `v<版本>`。
 
 ```powershell

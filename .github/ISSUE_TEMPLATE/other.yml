@@ -1,0 +1,25 @@
+name: Question or something else / 提问或其他
+description: Installation, compatibility, how to use the radio, or anything else / 安装、兼容性、使用方法或其他
+labels: [question]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Chinese are both fine. The [installation guide](https://github.com/va3bpf/OpenDMR/blob/develop/docs/installation.en.md) and the [user manual](https://github.com/va3bpf/OpenDMR/blob/develop/docs/manual.en.md) answer many questions.
+
+        中文也可以。很多问题在[安装指南](https://github.com/va3bpf/OpenDMR/blob/develop/docs/installation.md)和[用户手册](https://github.com/va3bpf/OpenDMR/blob/develop/docs/manual.md)里有答案。
+  - type: textarea
+    id: question
+    attributes:
+      label: What would you like to ask or share? / 你想问什么，或分享什么？
+      description: Add your radio model if it matters. / 如果有关，请写上电台型号。
+    validations:
+      required: true
+  - type: input
+    id: firmware
+    attributes:
+      label: Firmware version / 固件版本
+      description: |
+        Optional. The release you installed, the commit shown in Main menu → Firmware info, or the stock firmware version.
+        可选。安装的版本号、「主菜单 → 固件信息」里显示的提交号，或者原厂固件的版本号。
+      placeholder: "0.10.3 or 36d6fb0"

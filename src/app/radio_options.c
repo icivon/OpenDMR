@@ -43,6 +43,7 @@
 #include "vfo_screen.h"
 #include "channel_screen.h"
 #include "sms_screen.h"
+#include "extra_options.h"
 
 #define BAND_LIMITS_MODES     3 // off, on (the legacy bands), from the CPS
 #define CAPTURE_TIMEOUT_MIN   2 // s

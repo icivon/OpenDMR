@@ -76,6 +76,10 @@ Users: download the package from [Releases](../../releases) and follow the
    `toolchain/` in the repository root, so that there are `toolchain/MinGW/csky-elfabiv2-tools/bin` and
    `toolchain/MinGW/msys/1.0/bin` (make).
 
+   `make` checks that the image is CK803S code and stops with an error otherwise (`make check-cpu`): a toolchain
+   without the `csky-elfabiv2-gcc` driver loses `-mcpu` and the multilib, links the ck810 libc and the radio does not
+   boot. `ALLOW_WRONG_CPU=1` turns the check into a warning, for a deliberate other target.
+
 3. Put those two on the PATH and run `make` in `src/`:
 
    ```powershell
@@ -106,7 +110,8 @@ Ports (COM & LPT).
 
 ## Branches and releases
 
-- **`develop`**: the development branch, where changes are merged (send pull requests to `develop`);
+- **`develop`**: the development branch, where changes are merged (send pull requests to `develop`, after reading
+  [CONTRIBUTING.md](CONTRIBUTING.md): built with this toolchain and tested on a radio);
 - **`main`**: releases only. `develop` is merged into it once tested, and each release is tagged `v<version>` on
   `main`.
 

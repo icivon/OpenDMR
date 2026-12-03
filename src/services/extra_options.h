@@ -34,16 +34,20 @@
 
 // Options of ours that the OpenGD77 settings have no room for, in a block of our own after them (extra_options.c)
 #define EXTRA_OPTION_HIDE_CALLER_PLACE (1UL << 0) // the DMR caller panel without the city and state (qso_panel.c)
-// bit 1: the receive log (rx_log.h, a test firmware: 0.4.1-debug): set on radios that ran it, so not reused
-#define EXTRA_OPTION_HIDE_RECENT_CALLERS (1UL << 2) // the channel screen's last two callers (off: shown)
+// bit 1: the receive log (rx_log.h, a test firmware: 0.4.1-debug): set on radios that ran it, so not reused; it was
+// also the low bit of the APRS "Send via" (aprs_via below) until 0.10.3
+#define EXTRA_OPTION_HIDE_RECENT_CALLERS (1UL << 2) // the channel screen's last two callers (off: shown); until 0.10.3
+                                                    // shared with the APRS "Send via" (both: hidden callers)
 #define EXTRA_OPTION_AUTO_TIMEZONE       (1UL << 3)
-#define EXTRA_OPTION_HIDE_FREQUENCY      (1UL << 4) // the channel screen's RX / TX frequencies (off: shown)
+#define EXTRA_OPTION_HIDE_FREQUENCY      (1UL << 4) // channels' RX / TX frequencies hidden everywhere (off: shown)
+// bit 5: P25 trunk following on RX-only P25 channels (develop only, never released): now a channel's own setting
+// (codeplug_channel_p25_trunk()); radios that ran it may have it set, so not reused
+#define EXTRA_OPTION_HIDE_FREQUENCY_DW   (1UL << 6) // hidden in dual watch only (bit 4 clear; #252)
 
-// APRS "Send via": bits 1..2 of the same block, a 2 bit value (0: AFSK, 1: DMR, 2: both)
+// APRS "Send via" (aprs_via in the block)
 #define APRS_VIA_AFSK 0u
 #define APRS_VIA_DMR  1u
 #define APRS_VIA_BOTH 2u
-#define APRS_VIA_MASK (3UL << 1)
 
 // Destination for APRS positions sent over DMR (LRRP to the APRS gateway). Stored in our own flash block, not in
 // settings_t, so the OpenGD77 CPS layout stays untouched. 222999 (the Italian gateway) is the default; the APRS
@@ -57,6 +61,7 @@ typedef struct {
     uint8_t theme;           // 0xFF: none chosen (a block written before it)
     uint8_t aprs_gateway[3]; // 24 bit DMR ID, big endian; 0 / 0xFFFFFF: use the default
     uint8_t sms_format;      // the DMR text messages' format (dmr_sms.h); another value (a block before it): Motorola
+    uint8_t aprs_via;        // APRS_VIA_x; 0xFF (a block before it): taken once from bits 1..2 (extra_options_load())
 } extra_options_block_t;
 
 void extra_options_load(void); // after flash_init()

@@ -43,6 +43,7 @@
 #include "text.h"
 #include "radio.h"
 #include "codeplug.h"
+#include "codeplug_text.h"
 #include "last_heard.h"
 #include "dmr_ids.h"
 #include "position.h"
@@ -130,6 +131,18 @@ static void look_up(uint32_t id)
     }
 }
 
+// A talk group's name: its group call contact's, else ""
+static void group_name(uint32_t tg, char *out, size_t size)
+{
+    codeplug_contact_t contact;
+    int index = codeplug_contact_find(tg, CODEPLUG_CALL_GROUP, 0);
+
+    out[0] = '\0';
+    if ((index > 0) && codeplug_get_contact(index, &contact)) {
+        codeplug_text_name(contact.name, CODEPLUG_NAME_LENGTH, out, size);
+    }
+}
+
 static void draw(const dmr_call_t *call, const char *mode, const char *status_item, const char *status_item2,
                  const char *channel_name, const char *power, const char *tg_right)
 {
@@ -149,6 +162,7 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
     char location[32];
     char place[96];
     char line[40];
+    char tg_name[LAST_HEARD_TEXT_SIZE] = "";
     const char *details[DETAILS];
     int32_t lx;
 
@@ -180,6 +194,10 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
             snprintf(line, sizeof(line), "%s", text(TEXT_ALL_CALL));
         } else {
             snprintf(line, sizeof(line), "%s %lu", text(TEXT_TG), (unsigned long)called);
+            group_name(called, tg_name, sizeof(tg_name));
+            if (strcmp(tg_name, line) == 0) {
+                tg_name[0] = '\0'; // named as its number: once (as the channel screen)
+            }
         }
     }
 
@@ -238,7 +256,18 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
         draw_text(x + width, TG_Y + 2, tg_right, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
         tg_end -= font_text_width(&font_roboto17, tg_right) + 10;
     }
-    draw_text_fitted(lx, TG_Y, line, &font_roboto20, tg_end - lx, THEME_COLOUR_TEXT);
+    if (tg_name[0]) { // its contact: the name, the number after it in small (as the channel screen)
+        int32_t number_width = font_text_width(&font_roboto17, line) + 10;
+        int32_t name_width = font_text_width(&font_roboto20, tg_name);
+
+        if (name_width > (tg_end - lx - number_width)) {
+            name_width = tg_end - lx - number_width;
+        }
+        draw_text_fitted(lx, TG_Y, tg_name, &font_roboto20, name_width, THEME_COLOUR_TEXT);
+        draw_text(lx + name_width + 10, TG_Y + 2, line, &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
+    } else {
+        draw_text_fitted(lx, TG_Y, line, &font_roboto20, tg_end - lx, THEME_COLOUR_TEXT);
+    }
 
     s_meter_draw(S_METER_Y, &meter);
     bottom_bar_draw(&bottom);
@@ -258,9 +287,17 @@ void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const 
 {
     dmr_call_t shown = {.source = call->src, .tg_or_pc = p25_call_tg_or_pc(call)};
     char nac_text[12];
+    char voice[12]; // trunk following: the voice channel's frequency, MHz (5 decimals only when needed)
 
     snprintf(nac_text, sizeof(nac_text), "NAC %03X", call->nac);
-    draw(&shown, "P25", NULL, NULL, channel_name, power, nac_text);
+    if (call->voice_freq % 10) {
+        snprintf(voice, sizeof(voice), "%lu.%05lu", (unsigned long)(call->voice_freq / 100000),
+                 (unsigned long)(call->voice_freq % 100000));
+    } else {
+        snprintf(voice, sizeof(voice), "%lu.%04lu", (unsigned long)(call->voice_freq / 100000),
+                 (unsigned long)((call->voice_freq % 100000) / 10));
+    }
+    draw(&shown, "P25", call->voice_freq ? voice : NULL, NULL, channel_name, power, nac_text);
 }
 
 // a call of a mode with callsigns (M17, YSF): src ("" not known yet: the mode's name shown dimmed), to, status_item

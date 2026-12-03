@@ -56,6 +56,7 @@
 #include "quick_menu.h"
 #include "channel_details.h"
 #include "vfo_screen.h"
+#include "lockouts.h"
 #include "lock_screen.h"
 #include "radio.h"
 #include "hw.h" // BOARD_KNOB_VOLUME
@@ -675,6 +676,9 @@ static bool do_action(keymap_action_t action)
             reversed = !reversed;
             break;
         case KEYMAP_TS_OR_BANDWIDTH:
+            if (lockouts_followed_group(false)) {
+                break;
+            }
             if (dmr) {
                 tx_target_toggle_timeslot(&channel);
                 compute_radio_channel();
@@ -686,7 +690,7 @@ static bool do_action(keymap_action_t action)
             }
             break;
         case KEYMAP_TS_CLEAR:
-            if (dmr) {
+            if (!lockouts_followed_group(true) && dmr) {
                 tx_target_clear_timeslot();
             }
             break;
@@ -1054,7 +1058,7 @@ static void draw(void)
     }
     snprintf(freq, sizeof(freq), "%lu.%04lu", (unsigned long)(radio_ch.rx_freq / 100000), // "MHz": channel_panel.c
              (unsigned long)((radio_ch.rx_freq % 100000) / 10));
-    if (radio_ch.flag4 & FLAG4_RX_ONLY) {
+    if (codeplug_channel_rx_only(&radio_ch)) {
         snprintf(tx_freq, sizeof(tx_freq), "--");
     } else {
         snprintf(tx_freq, sizeof(tx_freq), "%lu.%04lu", (unsigned long)(radio_ch.tx_freq / 100000),
@@ -1094,7 +1098,11 @@ static void draw(void)
     } else if (channel.mode == CODEPLUG_MODE_P25) {
         // P25: the talk group transmitted to (tx_target_apply()), the NAC on its line (not in the status bar: it is
         // long, and the status bar has the GPS and scan icons too)
-        codeplug_text_nac(codeplug_p25_nac(&channel), cc_text, sizeof(cc_text));
+        char nac[12];
+
+        codeplug_text_nac(codeplug_p25_nac(&channel), nac, sizeof(nac));
+        // "CC": trunk following, the control channel heard (p25_radio_control_heard())
+        snprintf(cc_text, sizeof(cc_text), "%s%s", p25_radio_control_heard() ? "CC  " : "", nac);
         panel.line_icon = ICONS_TALKGROUP;
         panel.line_right = cc_text;
         if (target.id != 0) {

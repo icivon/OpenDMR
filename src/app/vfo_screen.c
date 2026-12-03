@@ -71,6 +71,7 @@
 #include "tones.h"
 #include "menus.h"
 #include "channel_screen.h"
+#include "lockouts.h"
 #include "channel_details.h"
 #include "quick_menu.h"
 #include "vfo_screen.h"
@@ -683,10 +684,12 @@ static bool do_action(keymap_action_t action)
             contacts_open_quick_list(v_is_fm());
             return false;
         case KEYMAP_TS_OR_BANDWIDTH:
-            toggle_ts_or_bandwidth();
+            if (!lockouts_followed_group(false)) {
+                toggle_ts_or_bandwidth();
+            }
             return true;
         case KEYMAP_TS_CLEAR:
-            if (!v_is_fm()) {
+            if (!lockouts_followed_group(true) && !v_is_fm()) {
                 tx_target_clear_timeslot();
             }
             return true;
@@ -924,10 +927,11 @@ static void draw_status_bar(const codeplug_channel_t *v)
     status_bar_draw(&status); // DMR's timeslot and colour code: in the bottom bar (draw_bottom())
 }
 
-// The power of the bottom bar; "Rx only" when the VFO can't transmit (AM, SSB, the aviation band)
+// The power of the bottom bar; "Rx only" when the VFO can't transmit (AM, SSB, the aviation band, a P25 control channel)
 static const char *power_text(const codeplug_channel_t *v)
 {
-    return (codeplug_mode_can_transmit(v->mode) && codeplug_frequency_can_transmit(v->tx_freq))
+    return (codeplug_mode_can_transmit(v->mode) && codeplug_frequency_can_transmit(v->tx_freq) &&
+            !codeplug_channel_rx_only(v))
                ? bottom_bar_power_label(vfo_power(v))
                : text(TEXT_RX_ONLY);
 }
@@ -1102,7 +1106,11 @@ static void draw(void)
         if (target.id != 0) {
             draw_text(VALUE_X, TONE_Y, target.name, &font_roboto20, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT);
         }
-        codeplug_text_nac(codeplug_p25_nac(v), buffer, sizeof(buffer));
+        char nac[12];
+
+        codeplug_text_nac(codeplug_p25_nac(v), nac, sizeof(nac));
+        // "CC": trunk following, the control channel heard (p25_radio_control_heard())
+        snprintf(buffer, sizeof(buffer), "%s%s", p25_radio_control_heard() ? "CC  " : "", nac);
         draw_text(FB_WIDTH - WIDGET_MARGIN, TONE_Y + 2, buffer, &font_roboto17, FONT_ALIGN_RIGHT,
                   THEME_COLOUR_TEXT_LABEL);
     } else if (v->mode == CODEPLUG_MODE_M17) {

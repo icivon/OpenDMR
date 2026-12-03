@@ -12,6 +12,7 @@ CROSS   ?= csky-elfabiv2-
 CC      := $(CROSS)gcc
 OBJCOPY := $(CROSS)objcopy
 OBJDUMP := $(CROSS)objdump
+READELF := $(CROSS)readelf
 SIZE    := $(CROSS)size
 
 BUILD   := build
@@ -33,7 +34,8 @@ CPU     := -mcpu=ck803s
 VOCODER := ../vocoder/c/ambe
 # P25 (p25-core, the p25/ submodule): its air interface and IMBE frame layer, built from there
 P25CORE := ../p25/c
-P25_SRCS := $(P25CORE)/p25/p25_fec.c $(P25CORE)/p25/p25_frame.c $(P25CORE)/imbe/imbe_frame.c \
+P25_SRCS := $(P25CORE)/p25/p25_fec.c $(P25CORE)/p25/p25_frame.c $(P25CORE)/p25/p25_tsbk.c $(P25CORE)/p25/p25_trunking.c \
+            $(P25CORE)/imbe/imbe_frame.c \
             $(P25CORE)/imbe/imbe_parms.c $(P25CORE)/imbe/imbe_dec.c $(P25CORE)/imbe/imbe_tables.c             $(P25CORE)/imbe/imbe_enc.c $(P25CORE)/imbe/imbe_ana.c $(P25CORE)/imbe/imbe_ana_tables.c
 INCDIRS := board $(VOCODER) $(P25CORE)/p25 $(P25CORE)/imbe config hal drivers dmr graphics graphics/fonts ui ui/text ui/widgets services app freertos/include freertos/portable/CK803
 CFLAGS  := $(CPU) $(BOARD_CFLAGS) $(addprefix -I,$(INCDIRS)) -O2 -Wall -ffunction-sections -fdata-sections -MMD -MP
@@ -80,15 +82,34 @@ S_SRCS  := $(foreach d,$(SRCDIRS),$(wildcard $(d)/*.S))
 OBJS    := $(addprefix $(BUILD)/,$(C_SRCS:.c=.o) $(S_SRCS:.S=.o))            $(patsubst $(VOCODER)/%.c,$(BUILD)/vocoder/%.o,$(wildcard $(VOCODER)/*.c)) \
            $(patsubst $(P25CORE)/%.c,$(BUILD)/p25/%.o,$(P25_SRCS))
 
-all: $(TARGET)_BFUV32.bin $(TARGET).elf.asm
+all: $(TARGET)_BFUV32.bin $(TARGET).elf.asm check-cpu
 	$(SIZE) $(TARGET).elf
+
+# The image must be CK803S code, and the check looks at the ELF because -mcpu alone is not enough: a toolchain without
+# the gcc driver (hand-built cc1 + as + ld wrappers) loses -mcpu and the multilib, links the ck810 libc/libgcc, whose
+# mulu / mulua / mfhi / mflo / mthi / mtlo the CK803S cannot run, and the radio resets in a loop at boot. A warning
+# with ALLOW_WRONG_CPU=1 (a deliberate other target), an error otherwise, before the image can be flashed.
+check-cpu: $(TARGET).elf
+	@cpu=$$($(READELF) -A $< | sed -n 's/.*Tag_CSKY_CPU_NAME:[[:space:]]*"\([^"]*\)".*/\1/p'); \
+	if [ "$$cpu" = "ck803s" ]; then \
+	  echo "  CPU: $$cpu, multilib $$($(CC) $(CPU) -print-multi-directory)"; \
+	elif [ "$(ALLOW_WRONG_CPU)" = "1" ]; then \
+	  echo "  WARNING: $< is $$cpu code, not ck803s (ALLOW_WRONG_CPU=1): the CK803S may not run it"; \
+	else \
+	  echo "  ERROR: $< is $$cpu code, not ck803s: the CK803S cannot run it."; \
+	  echo "  The toolchain lost $(CPU) or links another multilib (README, \"Building\": the"; \
+	  echo "  csky-elfabiv2-gcc driver of the Xuantie-800 CDS is needed, toolchain/MinGW)."; \
+	  echo "  ALLOW_WRONG_CPU=1 builds it anyway, as a warning."; \
+	  exit 1; \
+	fi
 
 $(BUILD)/services/timezone_data.o: services/timezone-data/tzdb.bin
 
 $(TARGET).elf: $(OBJS) ckcpu.ld
 	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LIBS)
 
-$(TARGET).bin: $(TARGET).elf
+# Nothing to flash is made before the check passes
+$(TARGET).bin: $(TARGET).elf check-cpu
 	$(OBJCOPY) -O binary $< $@
 
 # 256-byte header: 0xFF padding, "END" at 0xFD. The DM-36 stock loader expects "BFUV36-V1"
@@ -133,5 +154,5 @@ clean:
 
 -include $(OBJS:.o=.d)
 
-.PHONY: all clean FORCE
+.PHONY: all clean check-cpu FORCE
 FORCE:

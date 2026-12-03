@@ -44,10 +44,15 @@ typedef struct {
     uint32_t src;    // 0: not known yet
     uint32_t dst;    // unit to unit (lco 3)
     uint8_t lco;
+    uint32_t voice_freq; // trunk following (p25_radio.c): the voice channel's frequency (10 Hz); 0: none
 } p25_call_t;
 
 void p25_radio_start(void);
 void p25_radio_stop(void);
+void p25_radio_rx_retuned(void);
+// Trunk following on (the option, an RX-only channel) and the control channel heard: a TSDU within the last second,
+// or following a call from it (the screens show "CC" by the NAC)
+bool p25_radio_control_heard(void);
 bool p25_radio_call(p25_call_t *out); // the call now (false: none)
 #define P25_LCO_UNIT 3 // the link control of a unit to unit call
 // Its talk group, or LAST_HEARD_PC_FLAG << 24 | the called unit (a unit to unit call), as dmr_call_t.tg_or_pc
@@ -56,11 +61,17 @@ uint32_t p25_call_tg_or_pc(const p25_call_t *call);
 // receive after it is released and the last data unit is out
 void p25_radio_transmit(bool on);
 // The channel's NAC (transmitted; received: only calls with it, CODEPLUG_P25_NAC_RX_ANY / 0xF7F any) and the talk
-// group transmitted to (tx_target.c; 0: none, 1 then)
+// group transmitted to (tx_target.c; 0: none, 1 then); trunk following takes grants by the DMR filter (p25_radio.c
+// grant_wanted())
 void p25_radio_set_target(uint16_t nac, uint16_t tgid);
 void p25_ev_log(uint16_t event, uint16_t arg); // the delay log (p25_radio.c), also for DMR to compare
 bool p25_radio_transmitting(void); // asked, or still sending
 bool p25_radio_heard_within(uint32_t ms); // a data unit with the channel's NAC decoded in the last ms (the scan)
+// Trunk following: the talk group of the call followed (0: none); a call of tg followed ended (locked out), back to
+// the control channel
+uint16_t p25_radio_followed_group(void);
+bool p25_radio_following(void); // gone to a voice channel: waiting for the voice (0.4 s at most), or the call
+void p25_radio_drop_group(uint16_t tg);
 extern volatile uint32_t p25_tx_source; // 0 the mic, 1 test frames (p25_phy_tx_frame())
 extern volatile uint32_t p25_tx_stats[4]; // calls, LDUs, encoder frames, mic buffers
 

@@ -251,17 +251,37 @@ static const ui_custom_t recent_callers = {
     .change = recent_callers_change,
 };
 
-// The channel screen with only its name (and zone, talk group...), without the RX / TX frequencies. The VFO keeps
-// its own frequency: there is nothing to tune without it.
+// Channels with only their name (and zone, talk group...), without the RX / TX frequencies: Off, in Dual Watch only
+// (the single channel screen has room for them, #252), or All (the channel screen too). The VFO keeps its own
+// frequency: there is nothing to tune without it.
+enum { HIDE_FREQUENCY_OFF, HIDE_FREQUENCY_DUAL_WATCH, HIDE_FREQUENCY_ALL };
+
+static int hide_frequency_get(void)
+{
+    return extra_option(EXTRA_OPTION_HIDE_FREQUENCY)      ? HIDE_FREQUENCY_ALL
+           : extra_option(EXTRA_OPTION_HIDE_FREQUENCY_DW) ? HIDE_FREQUENCY_DUAL_WATCH
+                                                          : HIDE_FREQUENCY_OFF;
+}
+
 static void hide_frequency_format(char *buffer, size_t size)
 {
-    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_HIDE_FREQUENCY) ? TEXT_ON : TEXT_OFF));
+    static const text_id_t names[] = {TEXT_OFF, TEXT_DUAL_WATCH, TEXT_ALL};
+
+    snprintf(buffer, size, "%s", text(names[hide_frequency_get()]));
 }
 
 static void hide_frequency_change(int direction, uint8_t modifiers)
 {
+    int value = CLAMP(hide_frequency_get() + direction, HIDE_FREQUENCY_OFF, HIDE_FREQUENCY_ALL);
+    extra_options_block_t block;
+
     (void)modifiers;
-    extra_option_set(EXTRA_OPTION_HIDE_FREQUENCY, direction > 0);
+    extra_options_get_block(&block); // both bits, one flash write
+    block.bits &= ~(EXTRA_OPTION_HIDE_FREQUENCY | EXTRA_OPTION_HIDE_FREQUENCY_DW);
+    block.bits |= (value == HIDE_FREQUENCY_ALL)          ? EXTRA_OPTION_HIDE_FREQUENCY
+                  : (value == HIDE_FREQUENCY_DUAL_WATCH) ? EXTRA_OPTION_HIDE_FREQUENCY_DW
+                                                         : 0;
+    extra_options_set_block(&block);
 }
 
 static const ui_custom_t hide_frequency = {

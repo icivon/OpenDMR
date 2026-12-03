@@ -27,7 +27,7 @@
  */
 
 /*
- * OpenDMR, screen: the channel details (menuChannelDetails.c, docs/ui-design.md 5.6). The 26 items of the
+ * OpenDMR, screen: the channel details (menuChannelDetails.c, docs/ui-design.md 5.6). The 27 items of the
  * channel (or VFO) of the home screen, in a list as the settings: UP / DOWN move, LEFT / RIGHT (and the rotary) change
  * the value of the channel itself (the home screen's, channel_screen_edit() / vfo_screen_vfo()): the radio follows after
  * the event (ui_tune()). A change is kept only with OK (the left key: written to the codeplug, a VFO saved, home);
@@ -39,8 +39,6 @@
  *
  * The main firmware changes a copy, applied by the left key, written to the codeplug only with SK2 held (else the
  * change lasts until the channel is left); here the change is in use at once and always written.
- * Not editable yet, shown as numbers: the TG list, the contact and the APRS configuration (their lists aren't read
- * from the codeplug yet).
  */
 
 #include <stdio.h>
@@ -77,6 +75,7 @@ enum {
     ITEM_STEP,
     ITEM_TOT,
     ITEM_RX_ONLY,
+    ITEM_P25_TRUNK,
     ITEM_ZONE_SKIP,
     ITEM_ALL_SKIP,
     ITEM_VOX,
@@ -389,6 +388,11 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
         case ITEM_RX_ONLY:
             set_bit(&edit->flag4, FLAG4_RX_ONLY, on);
             break;
+        case ITEM_P25_TRUNK: // a P25 control channel (codeplug_channel_p25_trunk())
+            if (is_p25()) {
+                set_bit(&edit->flag3, CODEPLUG_FLAG3_P25_TRUNK, on);
+            }
+            break;
         case ITEM_ZONE_SKIP:
             set_bit(&edit->flag4, FLAG4_ZONE_SKIP, on);
             break;
@@ -439,10 +443,8 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
                 step_contact(direction);
             }
             break;
-        case ITEM_APRS:
-            if (fm) {
-                step_aprs(direction);
-            }
+        case ITEM_APRS: // every mode: a DMR channel sends its position over DMR with it (aprs.c, #269)
+            step_aprs(direction);
             break;
         default:
             break;
@@ -476,6 +478,7 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
         [ITEM_STEP] = TEXT_STEPFREQ,
         [ITEM_TOT] = TEXT_TOT,
         [ITEM_RX_ONLY] = TEXT_RX_ONLY,
+        [ITEM_P25_TRUNK] = TEXT_P25_TRUNK_FOLLOW,
         [ITEM_ZONE_SKIP] = TEXT_ZONE_SKIP,
         [ITEM_ALL_SKIP] = TEXT_ALL_SKIP,
         [ITEM_POWER] = TEXT_CHANNEL_POWER,
@@ -621,6 +624,9 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
         case ITEM_RX_ONLY:
             snprintf(out, size, "%s", yes_no(edit->flag4 & FLAG4_RX_ONLY));
             break;
+        case ITEM_P25_TRUNK:
+            snprintf(out, size, "%s", is_p25() ? yes_no(codeplug_channel_p25_trunk(edit)) : na);
+            break;
         case ITEM_ZONE_SKIP:
             snprintf(out, size, "%s", yes_no(edit->flag4 & FLAG4_ZONE_SKIP));
             break;
@@ -665,9 +671,7 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             break;
         }
         case ITEM_APRS:
-            if (!fm) {
-                snprintf(out, size, "%s", na);
-            } else if (edit->aprs_config_index == 0) {
+            if (edit->aprs_config_index == 0) {
                 snprintf(out, size, "%s", text(TEXT_NONE));
             } else {
                 codeplug_aprs_config_t config;
