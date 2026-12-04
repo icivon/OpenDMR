@@ -160,17 +160,34 @@ class Symbols:
         except ValueError:
             pass
         if self.table is None:
-            if not os.path.exists(self.elf):
-                raise SystemExit('no ELF %s for the symbol %s (use --elf)' % (self.elf, text))
-            out = subprocess.run([NM, self.elf], capture_output=True, text=True).stdout
-            self.table = {}
-            for line in out.splitlines():
-                parts = line.split()
-                if len(parts) == 3:
-                    self.table[parts[2]] = int(parts[0], 16)
+            self._load()
         if text not in self.table:
             raise SystemExit('unknown symbol %s' % text)
         return self.table[text]
+
+    def size(self, name):
+        """A symbol's size in bytes (nm -S): the length of a ring, which the build decides (src/Makefile DEBUG)."""
+        self.resolve(name)
+        return self.sizes.get(name, 0)
+
+    def _load(self):
+        if not os.path.exists(self.elf):
+            raise SystemExit('no ELF %s (use --elf)' % self.elf)
+        try:
+            r = subprocess.run([NM, '-S', self.elf], capture_output=True, text=True)
+        except OSError as e:
+            raise SystemExit('%s: %s (dm32dbg.NM)' % (NM, e)) from None
+        if r.returncode != 0:
+            raise SystemExit('%s -S %s failed: %s' % (NM, self.elf, r.stderr.strip()))
+        out = r.stdout
+        self.table, self.sizes = {}, {}
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 3:  # address, type, name
+                self.table[parts[2]] = int(parts[0], 16)
+            elif len(parts) == 4:  # address, size, type, name
+                self.table[parts[3]] = int(parts[0], 16)
+                self.sizes[parts[3]] = int(parts[1], 16)
 
 
 def read_cache_file(path):

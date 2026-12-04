@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The voice delay from one radio's PTT to the other's speaker, from both radios' delay logs (p25_ev, a DEBUG=1 build:
+"""The voice delay from one radio's PTT to the other's speaker, from both radios' delay logs (p25_ev, a DEBUG=p25 or DELAY_LOG=1 build:
 src/services/p25_radio.c), their tick counters aligned over the cables.
 
   py tools/debug/voice_delay.py --tx COM23 --rx COM22 [--hold 3] [--runs 3]
