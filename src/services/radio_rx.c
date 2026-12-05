@@ -30,8 +30,10 @@
  * OpenDMR, service: the radio, receive (radio_internal.h). After OpenDM32 functions/trx.c (trxSetModeAndBandwidth(),
  * trxSetFrequency(), trxActivateRx(), trxCheckAnalogSquelch()) and hardware/radioHardwareInterface.c (radioSetRx(),
  * radioAudioAmp(), radioReadRSSIAndNoiseFromRam()), DM32 branches: the channel set up, the FM / AM / SSB squelch, the
- * DMR signal, the S meter, the receive beeps, the audio switch and amplifier, the scan's readings. The squelch runs
- * from RAM, from when the FM audio went through the baseband (audio switch low) and bus activity was heard in it.
+ * DMR signal, the S meter, the receive beeps, the audio switch and amplifier, the scan's readings. The squelch ran
+ * from RAM while the FM audio went through the baseband and bus activity was heard in it; the FM audio has come
+ * straight from the FD6818 since (docs/architecture.md 7), so it runs from the flash. In RAM still: what the DMR
+ * interrupts call (radio_dmr_audio()).
  */
 
 #include <stdlib.h>
@@ -151,7 +153,7 @@ bool rx_noise_busy(void)
 
 // AM and SSB: the FM noise reading means nothing there, the squelch is on the signal (raw RSSI, 1 dB a step): level 1
 // (0 %) always open, then from -128 dBm up by 3 dB a level (-71 dBm at 100 %). 0: open.
-static int RAM_CODE rssi_squelch_level(void)
+static int rssi_squelch_level(void)
 {
     int level = (rs.channel.sql != 0) ? rs.channel.sql : settings.squelch_defaults[radio_band_of(rs.channel.rx_freq)];
 
@@ -267,16 +269,7 @@ static void RAM_CODE audio_amp(bool on)
 
 /* Receive */
 
-#if BOARD_VOLUME_POT
-// The reading the UI was last told about (post_signal()): a change has to reach the screen even when the next one
-// arrives while the post throttle's window is still busy (2026-11-28)
-static int posted_signal_dbm = 0x7FFFFFFF;
-// When the meter last read the receiver: with the power saving's receiver off, or the engine away, nothing updates the
-// average and the screen kept the level of the last call (2026-11-28)
-static TickType_t last_sample_at;
-#endif
-
-void RAM_CODE post_signal(void)
+void post_signal(void)
 {
     ui_event_t ev = {.type = UI_EVENT_DATA, .what = UI_DATA_SIGNAL};
 
@@ -570,7 +563,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
 // too; the raw reading jumps a step or two all the time)
 static TickType_t signal_posted; // the last UI_DATA_SIGNAL of add_sample()
 
-static void RAM_CODE add_sample(uint8_t signal)
+static void add_sample(uint8_t signal)
 {
     uint32_t sum = 0;
 
@@ -597,28 +590,6 @@ static void RAM_CODE add_sample(uint8_t signal)
     bool moved = abs(average - (int32_t)signal_shown) >= SIGNAL_MOVE;
     TickType_t now = xTaskGetTickCount();
 
-<<<<<<< HEAD
-    if ((moved >= SIGNAL_MOVE) || (moved <= -SIGNAL_MOVE)) {
-#if BOARD_VOLUME_POT
-        signal_shown = (uint8_t)average;
-#else
-        // Notify the UI only when the displayed, 3 dB-quantised reading changed: posting on every small reading moved
-        // the meter and redrew the receive screen constantly (2026-11-28)
-        int shown_before = radio_signal_dbm();
-
-        signal_shown = (uint8_t)average;
-        // The digital receivers do not post a signal when a call comes in: without this the screen stayed dark with
-        // the volume at 0, though the signal was there
-        if (!is_analog() && (radio_signal_dbm() != shown_before)) {
-            TickType_t now = xTaskGetTickCount();
-
-            if ((now - last_signal_post) >= pdMS_TO_TICKS(400)) {
-                last_signal_post = now;
-                post_signal();
-            }
-        }
-#endif
-=======
     if (moved) {
         signal_shown = (uint8_t)average;
     }
@@ -626,7 +597,6 @@ static void RAM_CODE add_sample(uint8_t signal)
     if (moved || (radio_is_receiving() && ((now - signal_posted) >= pdMS_TO_TICKS(SIGNAL_REDRAW_MS)))) {
         post_signal();
         signal_posted = now;
->>>>>>> e6b9fdc (Dual watch: every mode's caller, PC for a private call; a call's timer moves on a weak signal (#344))
     }
 
 #if BOARD_VOLUME_POT
@@ -814,12 +784,12 @@ void dmr_signal(void)
 }
 
 // The monitor on this channel (radio_monitor())
-static bool RAM_CODE monitored(void)
+static bool monitored(void)
 {
     return rs.monitor && (rs.channel.rx_freq == rs.monitor_freq) && (rs.channel.mode == rs.monitor_mode);
 }
 
-void RAM_CODE squelch_check(void)
+void squelch_check(void)
 {
     uint8_t signal;
     uint8_t noise;

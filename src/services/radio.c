@@ -308,7 +308,7 @@ static void fsm_pass(void)
       transmit_work(): the tones, the VOX, the signal, the receive end beep, the power saving), the results.
    Scanning a digital channel it wakes every SCAN_SAMPLE_MS (5 ms) to read the signal, a DMR burst being on the air
    only 27.5 ms of every 60; step 3 still runs every 25 ms only. */
-static void RAM_CODE radio_task(void *arg)
+static void radio_task(void *arg)
 {
     TickType_t last_full_pass = 0;
 
