@@ -63,12 +63,14 @@
 #include "tx_screen.h"
 #include "sound.h"
 #include "dmr.h"
+#include "frame_values.h"
 #include "last_heard.h"
 #include "last_heard_format.h"
 #include "systime.h"
 #include "scan.h"
 #include "dual_watch.h"
 #include "qso_panel.h"
+#include "cli.h"
 #include "util.h"
 #include "keymap.h"
 #include "quick_keys.h"
@@ -112,6 +114,9 @@ static last_heard_entry_t recent_entry; // 80 bytes: not on the UI task stack
 static char recent_name[CHANNEL_PANEL_RECENT][LAST_HEARD_TEXT_SIZE];
 static char recent_detail[CHANNEL_PANEL_RECENT][16];
 static char recent_when[CHANNEL_PANEL_RECENT][16];
+static uint32_t recent_frame; // the frame they were read for (ui_frame())
+static bool recent_valid = false;
+static uint8_t recent_found;
 
 // The squelch, power, mode, bandwidth and DG-ID changed with the keys on this screen: the channel's for now, never
 // written (only the channel details write a channel). Gone with another channel, the VFO, the channel details or power
@@ -495,7 +500,7 @@ static void enter(void *arg)
         }
     }
     load(); // the channel may have been written (channel details, VFO --> channel) or the zone changed (zone list)
-    (void)dual_watch_show(); // dual watch on: shown over this screen, its selected path this channel
+    scan_on_boot_enter(dual_watch_show()); // dual watch on: shown over this screen, its selected path this channel
 }
 
 void channel_screen_zone_changed(void)
@@ -665,6 +670,8 @@ static bool do_action(keymap_action_t action)
         case KEYMAP_NUMBER_ENTRY:
             if (channel.mode == CODEPLUG_MODE_YSF) {
                 number_entry_open_dgid(codeplug_ysf_dgid(&channel), set_dgid); // YSF has no TG: its DG-ID
+            } else if (channel.mode == CODEPLUG_MODE_DSTAR) {
+                // D-STAR: no TG; YOUR is in the D-STAR settings (the CPS)
             } else {
                 ui_push(&number_entry_screen, analog ? NUMBER_ENTRY_DTMF : NUMBER_ENTRY_TX_TARGET);
             }
@@ -740,6 +747,17 @@ static bool do_action(keymap_action_t action)
         case KEYMAP_LOCK:
             lock_screen_lock(true, lock_screen_is_ptt_locked());
             return true;
+        case KEYMAP_MONITOR:
+        case KEYMAP_MONITOR_HOLD: {
+            bool on = (action == KEYMAP_MONITOR) ? !radio_monitoring() : keymap_held();
+
+            if (on && !analog) {
+                ui_notify(TEXT_KEY_MONITOR, TEXT_MONITOR_ANALOG_ONLY, UI_NOTICE_INFO, MONITOR_NOTICE_MS);
+            } else {
+                radio_monitor(on ? &channel : NULL);
+            }
+            return true;
+        }
         default:
             return false;
     }
@@ -906,6 +924,7 @@ static void draw_signal(void)
 
 static bool handle(const ui_event_t *ev)
 {
+    scan_on_boot_input(ev);
     if (lock_screen_filter(ev)) {
         return false;
     }
@@ -948,6 +967,11 @@ static bool handle(const ui_event_t *ev)
         case UI_EVENT_TIMER: {
             bool redraw = false;
 
+            if (scan_on_boot_take()) {
+                scan_begin(1);
+                ui_key_beep(SOUND_KEY); // nothing to scan: quiet, no error beep left for the next key
+                return true;
+            }
             if (scan.active) {
                 redraw = scan_step();
                 if (scan.active) {
@@ -957,6 +981,9 @@ static bool handle(const ui_event_t *ev)
             return redraw;
         }
         case UI_EVENT_DATA:
+            if ((ev->what & UI_DATA_CLI_SET) && has_channel && cli_apply_set(&channel)) {
+                return true; // a test's values (cli_ui.c): this channel's until it is loaded again, not written
+            }
             if ((ev->what & UI_DATA_AUTOLOCK) && !lock_screen_is_keypad_locked()) {
                 lock_screen_lock(true, true); // the auto lock (keypad and PTT, as the main firmware)
                 return false;
@@ -989,15 +1016,15 @@ static const char *power_text(void)
     int power = (channel.libre_dmr_power != 0) ? (channel.libre_dmr_power - 1) : settings.tx_power_level;
 
     return (codeplug_mode_can_transmit(channel.mode) && codeplug_frequency_can_transmit(channel.tx_freq))
-               ? bottom_bar_power_label((power < 10) ? power : 9)
+               ? bars_power_label((power < 10) ? power : 9)
                : text(TEXT_RX_ONLY); // AM, USB, LSB; the aviation band
 }
 
 static void draw(void)
 {
-    status_bar_data_t status = {0};
+    bars_status_t status = {0};
     channel_panel_data_t panel = {0};
-    bottom_bar_data_t bottom = {0};
+    bars_mode_t bottom = {0};
     s_meter_data_t meter = {0};
     char zone_text[64];
     char name[48];
@@ -1013,38 +1040,43 @@ static void draw(void)
     nxdn_call_t nxdn;
     m17_call_t m17;
     ysf_call_t ysf;
+    dstar_call_t dstar;
 
-    if ((channel.mode == CODEPLUG_MODE_DMR) && dmr_call(&call)) {
+    if ((channel.mode == CODEPLUG_MODE_DMR) && frame_dmr_call(&call)) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
         qso_panel_draw(&call, name, codeplug_colour_code(&channel), power_text());
         return;
     }
-    if ((channel.mode == CODEPLUG_MODE_P25) && p25_radio_call(&p25) && (p25.src != 0)) {
+    if ((channel.mode == CODEPLUG_MODE_P25) && frame_p25_call(&p25) && p25.src_known) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
         qso_panel_draw_p25(&p25, name, power_text());
         return;
     }
-    if ((channel.mode == CODEPLUG_MODE_NXDN) && nxdn_radio_call(&nxdn) && (nxdn.src != 0)) {
+    if ((channel.mode == CODEPLUG_MODE_NXDN) && frame_nxdn_call(&nxdn) && (nxdn.src != 0)) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
         qso_panel_draw_nxdn(&nxdn, name, power_text());
         return;
     }
-    if ((channel.mode == CODEPLUG_MODE_M17) && m17_radio_call(&m17) && m17.src[0]) {
+    if ((channel.mode == CODEPLUG_MODE_M17) && frame_m17_call(&m17) && m17.src[0]) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
         qso_panel_draw_m17(&m17, name, power_text());
         return;
     }
-    if ((channel.mode == CODEPLUG_MODE_YSF) && ysf_radio_call(&ysf)) {
+    if ((channel.mode == CODEPLUG_MODE_YSF) && frame_ysf_call(&ysf)) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
         qso_panel_draw_ysf(&ysf, name, power_text());
         return;
     }
+    if ((channel.mode == CODEPLUG_MODE_DSTAR) && frame_dstar_call(&dstar)) {
+        format_names(zone_text, sizeof(zone_text), name, sizeof(name));
+        qso_panel_draw_dstar(&dstar, name, power_text());
+        return;
+    }
     meter.active = true;
-    meter.open = radio_is_receiving();
-    s_meter_set_signal(&meter, radio_signal_dbm());
-    status.state = meter.open ? STATUS_BAR_RECEIVING : STATUS_BAR_IDLE;
+    meter.open = frame_receiving();
+    s_meter_set_signal(&meter, frame_signal_dbm());
+    status.state = meter.open ? BARS_RECEIVING : BARS_IDLE;
     status.scanning = scan.active;
-    status.signal_bars = s_meter_bars(&meter);
 
     format_names(zone_text, sizeof(zone_text), name, sizeof(name));
     if (scan.active && scan_skipped_channels.count) { // nuisance delete: how many are left out
@@ -1056,13 +1088,14 @@ static void draw(void)
     if (direct_channel > 0) {
         snprintf(name, sizeof(name), "-> %d", direct_channel);
     }
-    snprintf(freq, sizeof(freq), "%lu.%04lu", (unsigned long)(radio_ch.rx_freq / 100000), // "MHz": channel_panel.c
-             (unsigned long)((radio_ch.rx_freq % 100000) / 10));
+    // 5 decimals as the VFO's (the large ones: the last two small, freq_text.h); "MHz": channel_panel.c
+    snprintf(freq, sizeof(freq), "%lu.%05lu", (unsigned long)(radio_ch.rx_freq / 100000),
+             (unsigned long)(radio_ch.rx_freq % 100000));
     if (codeplug_channel_rx_only(&radio_ch)) {
         snprintf(tx_freq, sizeof(tx_freq), "--");
     } else {
-        snprintf(tx_freq, sizeof(tx_freq), "%lu.%04lu", (unsigned long)(radio_ch.tx_freq / 100000),
-                 (unsigned long)((radio_ch.tx_freq % 100000) / 10));
+        snprintf(tx_freq, sizeof(tx_freq), "%lu.%05lu", (unsigned long)(radio_ch.tx_freq / 100000),
+                 (unsigned long)(radio_ch.tx_freq % 100000));
     }
     panel.zone = zone_text;
     panel.name = name;
@@ -1146,6 +1179,12 @@ static void draw(void)
         panel.line_right = cc_text;
         bottom.mode = "YSF";
         bottom.item2 = "12.5K";
+    } else if (channel.mode == CODEPLUG_MODE_DSTAR) {
+        // D-STAR: every call received (dstar_radio.h)
+        panel.line_icon = ICONS_TALKGROUP;
+        panel.line_text = text(TEXT_ALL);
+        bottom.mode = "D-STAR";
+        bottom.item2 = "12.5K";
     } else {
         uint16_t tone = (channel.rx_tone != CODEPLUG_CSS_NONE) ? channel.rx_tone : channel.tx_tone;
 
@@ -1163,7 +1202,8 @@ static void draw(void)
         int sql = (channel.sql != 0) ? channel.sql : settings.squelch_defaults[radio_band_of(channel.rx_freq)];
 
         snprintf(squelch, sizeof(squelch), "%d%%", (sql - SQUELCH_MIN) * SQUELCH_PERCENT_STEP);
-        panel.line_right = squelch;
+        panel.line_right_monitor = radio_monitoring_channel(&channel); // "Monitor" in its place (#313)
+        panel.line_right = panel.line_right_monitor ? text(TEXT_KEY_MONITOR) : squelch;
         panel.line_right_squelch = true;
     }
     if (reversed) { // on the right; DMR's timeslot and colour code there: in the middle
@@ -1182,34 +1222,42 @@ static void draw(void)
         ((channel.mode == CODEPLUG_MODE_DMR) || (channel.mode == CODEPLUG_MODE_P25))) {
         bool p25 = (channel.mode == CODEPLUG_MODE_P25);
 
-        for (int i = 0; (i < last_heard_count()) && (panel.recent_count < CHANNEL_PANEL_RECENT); i++) {
-            if (!last_heard_get(i, &recent_entry)) {
-                break;
+        // read and formatted once per frame (ui_frame()), not in each strip: the callers' names come from the ID
+        // database in the SPI flash
+        if ((recent_frame != ui_frame()) || !recent_valid) {
+            recent_frame = ui_frame();
+            recent_valid = true;
+            recent_found = 0;
+            for (int i = 0; (i < last_heard_count()) && (recent_found < CHANNEL_PANEL_RECENT); i++) {
+                if (!last_heard_get(i, &recent_entry)) {
+                    break;
+                }
+                if (p25 ? (recent_entry.timeslot != LAST_HEARD_TS_UNKNOWN) : (recent_entry.timeslot > 1)) {
+                    continue; // only the callers of the channel's protocol (DMR: a timeslot; not NXDN's)
+                }
+                last_heard_format_caller(&recent_entry, recent_name[recent_found], sizeof(recent_name[recent_found]));
+                last_heard_format_elapsed(&recent_entry, now, recent_when[recent_found],
+                                          sizeof(recent_when[recent_found]));
+                if ((recent_entry.tg_or_pc >> 24) == LAST_HEARD_PC_FLAG) {
+                    snprintf(recent_detail[recent_found], sizeof(recent_detail[recent_found]), "%s", text(TEXT_PC));
+                } else {
+                    snprintf(recent_detail[recent_found], sizeof(recent_detail[recent_found]), "%s %lu",
+                             text(TEXT_TG), (unsigned long)(recent_entry.tg_or_pc & CODEPLUG_CONTACT_ID_MAX));
+                }
+                recent_found++;
             }
-            if (p25 ? (recent_entry.timeslot != LAST_HEARD_TS_UNKNOWN) : (recent_entry.timeslot > 1)) {
-                continue; // only the callers of the channel's protocol (DMR: a timeslot; not NXDN's)
-            }
-            last_heard_format_caller(&recent_entry, recent_name[panel.recent_count],
-                                     sizeof(recent_name[panel.recent_count]));
-            last_heard_format_elapsed(&recent_entry, now, recent_when[panel.recent_count],
-                                      sizeof(recent_when[panel.recent_count]));
-            if ((recent_entry.tg_or_pc >> 24) == LAST_HEARD_PC_FLAG) {
-                snprintf(recent_detail[panel.recent_count], sizeof(recent_detail[panel.recent_count]), "%s",
-                         text(TEXT_PC));
-            } else {
-                snprintf(recent_detail[panel.recent_count], sizeof(recent_detail[panel.recent_count]), "%s %lu",
-                         text(TEXT_TG), (unsigned long)(recent_entry.tg_or_pc & CODEPLUG_CONTACT_ID_MAX));
-            }
-            panel.recent[panel.recent_count] = recent_name[panel.recent_count];
-            panel.recent_detail[panel.recent_count] = recent_detail[panel.recent_count];
-            panel.recent_when[panel.recent_count] = recent_when[panel.recent_count];
-            panel.recent_count++;
         }
+        for (uint8_t i = 0; i < recent_found; i++) {
+            panel.recent[i] = recent_name[i];
+            panel.recent_detail[i] = recent_detail[i];
+            panel.recent_when[i] = recent_when[i];
+        }
+        panel.recent_count = recent_found;
     }
 
     bottom.item1 = power_text();
 
-    status_bar_draw(&status);
+    bars_draw_status(&status);
     channel_panel_draw(&panel);
     meter.compact = true; // as on the VFO screen and the caller panel
     s_meter_draw(S_METER_Y, &meter);

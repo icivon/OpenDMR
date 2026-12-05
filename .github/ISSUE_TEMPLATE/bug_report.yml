@@ -1,50 +1,50 @@
-name: Bug report / 报告问题
-description: Something on the radio doesn't work as it should / 电台上某个功能不正常
+name: Bug report
+description: Something on the radio doesn't work as the manual says
 labels: [bug]
 body:
   - type: markdown
     attributes:
       value: |
-        English or Chinese are both fine. Bugs in the OpenDMR CPS editor go to [opendmr-cps](https://github.com/va3bpf/opendmr-cps/issues).
-        中文也可以。OpenDMR CPS 写频软件的问题请到 [opendmr-cps](https://github.com/va3bpf/opendmr-cps/issues) 提交。
+        Thanks for reporting. We fix bugs in the official releases: a bug seen only on another build (your own, or someone else's changed one) is closed unless it also happens on an official release. Bugs in the CPS go to [opendmr-cps](https://github.com/va3bpf/opendmr-cps/issues).
   - type: dropdown
     id: model
     attributes:
-      label: Radio model / 电台型号
+      label: Radio model
       options:
         - DM-32UV
         - DM-32
-    validations:
-      required: true
   - type: input
     id: firmware
     attributes:
-      label: Firmware version / 固件版本
-      description: |
-        The release you installed, or the commit shown in Main menu → Firmware info.
-        安装的版本号，或者「主菜单 → 固件信息」里显示的提交号。
-      placeholder: "0.10.3 or 36d6fb0"
-    validations:
-      required: true
+      label: Version
+      description: The release you installed, and the commit shown in Main menu → Firmware info (next to OpenDMR).
+      placeholder: "0.10.4, Firmware info 36d6fb0"
+  - type: input
+    id: rf-chip
+    attributes:
+      label: RF chip
+      description: The RF chip row of Main menu → Firmware info, as it reads (the chip, its ID, and "no lock" if shown). Radios of the same model come with different RF chips.
+      placeholder: "FD6818B xxxx"
+  - type: dropdown
+    id: official
+    attributes:
+      label: Official or other build
+      options:
+        - An official release (GitHub Releases)
+        - Another build (my own, a develop build, or someone else's)
   - type: textarea
     id: what-happened
     attributes:
-      label: What happened / 发生了什么
-      description: |
-        What you did, what you expected, what happened instead; every time or only sometimes?
-        你做了什么、预期是什么、实际发生了什么；每次都这样，还是偶尔？
+      label: What happened
+      description: What you did, what happened, what you expected. The keys you pressed help most; every time or only sometimes?
       placeholder: |
         1. Options → Key settings → Scan up: press the menu key, then SK1
         2. Back on the main screen, SK1 starts a scan
         3. Switch the radio off and on, then press SK1
 
         Expected a scan. The FM radio opens instead, every time.
-    validations:
-      required: true
   - type: textarea
     id: files
     attributes:
-      label: CPS log, photo or video / CPS 日志、照片或视频
-      description: |
-        Drag files in here. A codeplug file holds your callsign, DMR ID, contacts and channels. If you'd rather not post it publicly, ask in the issue how to send it.
-        把文件拖到这里。码表文件里有你的呼号、DMR ID、联系人和信道；不想公开的话，可以在 issue 里问怎么发送。
+      label: Anything else
+      description: Photos or a video of the screen, a CPS log, the hotspot or repeater in between. A codeplug file holds your callsign, DMR ID, contacts and channels; if you'd rather not post it publicly, ask here how to send it.

@@ -106,6 +106,7 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_DELETE_CONTACT] = "Delete Contact",
     [TEXT_GROUP_CALL] = "Group Call",
     [TEXT_ALL_CALL] = "All Call",
+    [TEXT_UNKNOWN] = "Unknown",
     [TEXT_TONE_SCAN] = "Tone scan",
     [TEXT_LOW_BATTERY] = "LOW BATTERY !!!",
     [TEXT_AUTO] = "Auto",
@@ -488,4 +489,7 @@ const char *const text_en[TEXT_COUNT] = {
     [TEXT_HIDE_FREQUENCY] = "Hide freq",
     [TEXT_ADD_TO_ZONE] = "Add to zone",
     [TEXT_P25_TRUNK_FOLLOW] = "P25 trunking",
+    [TEXT_KEY_MONITOR] = "Monitor",
+    [TEXT_MONITOR_ANALOG_ONLY] = "FM, AM, SSB only",
+    [TEXT_KEY_MONITOR_HOLD] = "Monitor (hold)",
 };

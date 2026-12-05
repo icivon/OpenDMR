@@ -14,15 +14,22 @@ and reviewing code nobody ran costs more than writing it. If you do send code, s
 
 - For a bug: radio model, firmware version (Firmware info), what you did, what you expected, what happened. A CPS
   log or a photo of the screen helps.
-- For a feature: what you want to do on the radio, not only how it should be built. Bigger features are best
-  discussed in an issue before anyone writes the code.
+- For a fix you found (yourself or with an AI assistant): open a **Proposed fix** issue with the cause and a sample
+  diff. We build it in, test it on our radios and credit you; no pull request needed.
+- For a feature: what you want to do on the radio, not only how it should be built. A new feature is agreed in an
+  issue before anyone writes the code; a pull request for a feature nobody agreed on is closed.
+- Something declined in a review (a feature, a setting, a behaviour) stays out. Don't bring it back in another pull
+  request; if you think it should be reconsidered, say why in an issue.
 
-## 2. Only tested pull requests are reviewed
+## 2. Only tested pull requests
 
-- Open the pull request as a **draft** while you are still working on it or have not tried it on a radio yet.
-- Mark it **Ready for review** only after the checks in sections 3 and 4 are done, and say in the description how
-  you tested it.
-- Drafts are not reviewed. We may answer a question in a draft, but the review starts when it is ready.
+- Open a pull request only when the checks in sections 3 and 4 are done, and say in the description how you tested
+  it. Until then, keep the work on a branch of your fork.
+- A pull request that was not tried on a radio is closed, whatever else it has (a build, host tests).
+- Drafts are not reviewed, and a draft is closed automatically 7 days after it was opened. Open a new pull request
+  when it is tested.
+- Pull requests go to `develop`. `main` only takes the releases, merged by the maintainer; a pull request to `main`
+  is closed automatically.
 
 ## 3. Build with the repository's toolchain
 

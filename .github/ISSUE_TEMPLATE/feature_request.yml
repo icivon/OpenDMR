@@ -1,21 +1,13 @@
-name: Feature request / 功能建议
-description: Something new the radio could do / 希望电台增加的功能
+name: Feature request
+description: Something new the radio could do
 labels: [enhancement]
 body:
   - type: markdown
     attributes:
       value: |
-        English or Chinese are both fine. Features for the OpenDMR CPS editor go to [opendmr-cps](https://github.com/va3bpf/opendmr-cps/issues).
-        For a bigger feature, discuss it here before anyone starts coding; see [CONTRIBUTING.md](https://github.com/va3bpf/OpenDMR/blob/develop/CONTRIBUTING.md).
-
-        中文也可以。如果你有关于 OpenDMR CPS 写频软件的功能建议，请到 [opendmr-cps](https://github.com/va3bpf/opendmr-cps/issues) 提交 issue。
-        如果是较大的功能，请先在这里讨论，再动手写代码，并参阅 [CONTRIBUTING.zh.md](https://github.com/va3bpf/OpenDMR/blob/develop/CONTRIBUTING.zh.md)。
+        A new feature is agreed here before anyone writes the code; a pull request for a feature nobody agreed on is closed. Features for the CPS go to [opendmr-cps](https://github.com/va3bpf/opendmr-cps/issues).
   - type: textarea
     id: need
     attributes:
-      label: What you want to do on the radio / 你想在电台上做什么
-      description: |
-        Describe what you're trying to do and what stops you today. Ideas on how it could work are welcome too, such as keys, screens or how another radio does it.
-        说明你想做什么，以及现在遇到什么阻碍。也欢迎写下实现的想法，比如按键、界面，或者别的电台是怎么做的。
-    validations:
-      required: true
+      label: What you want to do on the radio
+      description: What you're trying to do and what stops you today. Ideas on how it could work are welcome too, such as keys, screens or how another radio does it.

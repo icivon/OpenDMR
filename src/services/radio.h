@@ -129,6 +129,12 @@ uint8_t radio_noise(void);      // the last noise reading (the RSSI screen)
 // does not stay at the level of the last call (the DM-36, 2026-11-28)
 void radio_signal_sample(void);
 #endif
+// The monitor (#313): an analog channel's squelch held open, CTCSS / DCS not checked, while the radio is on this
+// channel's RX frequency and mode (the dual watch then stays on that path: it is always heard). Off (NULL) by itself
+// when another frequency or mode is asked for (radio_set_channel()), at the PTT, or when a scan starts
+void radio_monitor(const codeplug_channel_t *channel);
+bool radio_monitoring(void);
+bool radio_monitoring_channel(const codeplug_channel_t *channel); // on, for this channel's frequency and mode
 
 /* Scanning (scan.c, the dual watch) */
 

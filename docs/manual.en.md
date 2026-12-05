@@ -55,7 +55,7 @@ All of these can be changed in Options → Key settings (see [12](#12-lock-quick
 | # long | Reverse repeater (channel mode only) | Same |
 | * | Timeslot | Bandwidth 12.5 / 25 kHz |
 | * long | Back to the channel's (VFO's) own timeslot | — |
-| SK1 + * | Mode: FM → AM → USB → LSB → DMR → P25 → NXDN → M17 → YSF | Same |
+| SK1 + * | Mode: FM → AM → USB → LSB → DMR → P25 → NXDN → M17 → YSF → D-STAR | Same |
 | ▶ / ◀ | Talk group + / − (through the RX group list) | Squelch + / − |
 | SK2 + ▶ / ◀ | Power + / − | Same |
 | SK2 + ▶ long | User power | Same |
@@ -66,6 +66,13 @@ All of these can be changed in Options → Key settings (see [12](#12-lock-quick
 | SK1 + ▲ / ▼ | Scan up / down | Same |
 | SK1 + 1 | APRS on / off | Same |
 | SK1 + 3 | Send an APRS beacon now | Same |
+
+**Monitor** (no keys by default: set them in Key settings). On an FM, AM or SSB channel or VFO it opens the squelch and,
+on FM, doesn't check the CTCSS / DCS tone: **Monitor** opens on a press and closes on the next (SK1 alone suits it, in
+place of the FM radio); **Monitor (hold)** keeps it open while its keys are held (not on SK1 or SK2 alone: they act only
+when released; for example SK1 + ▼ long). While it is open the squelch value shows an amber speaker and "Monitor". It
+closes by itself on another channel or frequency, at the PTT, or when a scan starts; in dual watch it keeps the watch
+on the selected path. On a digital channel a bubble says "FM, AM, SSB only".
 
 **What the keys change on a channel is for now**: squelch, power, timeslot, mode, bandwidth, and a talk group or
 contact picked go back to the channel's own after another channel, the VFO, the channel details or power off; nothing
@@ -81,15 +88,19 @@ Also: SK2 + menu key opens the channel details directly; SK2 + a digit is a quic
 
 <img src="manual/en/channel-idle.png" alt="Channel screen"> <img src="manual/en/main-menu.png" alt="Main menu">
 
-- **Status bar** (top, on the theme's band): signal bars (all there as on the S meter, the ones with signal lit white), timeslot `TS1`/`TS2`, colour code `CC1`
-  (DMR), scan icon, GPS pin (when the GPS is on: dim while it searches, lit with a fix), time, battery. The whole bar
-  turns green while receiving and red while transmitting (the transmit icon in place of the signal bars, nothing
-  else moves).
-- **Main area**: on the channel screen the zone and position, the channel name (large), the frequency, the talk
-  group, the S meter.
-- **Bottom bar** (on the band too): on the main screens the mode (`DMR`/`FM`/`AM`/`USB`/`LSB`), power and bandwidth; on lists what the two keys do.
-- **Lists** (menus, settings): the title bar shows the name and the position (`1/10`), the selected row is in the
-  theme's highlight colour (cyan in Deep sea), 7 rows a page, ▲ ▼ wrap around at the ends.
+- **Status bar** (top, on the theme's band): the time and unread messages (an envelope and how many) on the left;
+  the scan icon, the keypad lock, the GPS pin (when the GPS is on: dim while it searches, lit with a fix) and the
+  battery on the right. The whole bar turns green while receiving and red while transmitting, nothing else moves.
+  The signal is on each screen's own S meter.
+- **Main area**: frequencies and channels on cards. On the channel screen the zone and position, the channel name
+  (large, on a card), the receive and transmit frequencies (cards with a green / red edge on the left, larger when
+  there are no recent callers), small tags for the talk group or the tone and squelch, the S meter.
+- **Bottom bar** (on the band too): on the main screens the mode (in a box of fixed width), power and bandwidth; DMR
+  shows the timeslot and colour code `TS1  CC1`; on lists what the two keys do.
+- **Lists** (menus, settings): the title bar shows the name and the position (`1/10`), menu items have coloured icons,
+  the selected row is a faint band. On / off settings are switches; a percentage has a small bar before it; the value
+  being changed is between ‹ ›, a value changed but not confirmed yet is in the highlight colour. 7 rows a page,
+  ▲ ▼ wrap around at the ends.
 
 Colours mean something: green = receive, red = transmit, the highlight colour = selected / current, amber = warning
 (low battery, scan, timeout near). The colours themselves come from the theme (Display options → Theme); the
@@ -166,10 +177,11 @@ and B): **hold the back key** to switch, or choose in the VFO menu.
 | Choose the receive / the transmit frequency | SK2 + ▲ / SK2 + ▼ |
 | Type a frequency | Digits (e.g. `43500000`: it is set after the 8th digit, or with the menu key; the back key deletes one) |
 | Swap Rx and Tx while held | SK1 + SK2 |
-| Mode: FM → AM → USB → LSB → DMR → P25 → NXDN → M17 → YSF | SK1 + * |
+| Mode: FM → AM → USB → LSB → DMR → P25 → NXDN → M17 → YSF → D-STAR | SK1 + * |
 | Squelch (FM, AM, SSB) / talk group (DMR, P25, NXDN) | ▶ ◀ |
 
-Both frequencies are shown large: the receive one with `RX` (green) on its right, the transmit one with `TX` (red).
+Both frequencies are shown large, each on a card (a green / red edge on the left, `RX` / `TX` top left, `MHz` top
+right), the last two digits small.
 The one the keys change is white, with a ^ in its colour under each digit its step changes: a 12.5 kHz step marks
 the 2nd to 4th decimals, 25 kHz the 2nd and 3rd, 6.25 kHz the 3rd to 5th, 5 and 10 kHz one digit. The top line shows the VFO and the step itself.
 
@@ -248,6 +260,23 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
   with an MMDVM hotspot (it decodes our transmissions at 0.1 - 0.2 % BER) and with real Yaesu FTM-400D recordings.
 - The CPS does not support YSF channels yet: use the VFO, or set a channel's mode to YSF in its details on the radio.
 
+**D-STAR** (JARL standard, GMSK 4800 bit/s, 12.5 kHz, simplex voice, AMBE 3600x2400): the bottom bar shows `D-STAR` and `12.5K`; below the frequency `All` (every call received is
+played, there is no callsign filter).
+
+- A call received shows the caller's MY1/MY2 in large letters, their YOUR below (`CQCQCQ` as a group call), RPT1 on the
+  right when via a repeater; a 20-character message in the caller's slow data is shown in the channel name's place.
+- Joining a call late: played once a second data sync (one every 420 ms) confirms it; the callsigns only if the caller
+  resends its header in the slow data.
+- **Transmit**: from the radio's callsign (the CPS's General settings). **D-STAR** on the CPS's General page sets the
+  repeater's or hotspot's callsign and module (e.g. `VA3BPF`, `B`), MY2, YOUR (empty: CQCQCQ; `       E` is the
+  gateway's echo test) and a 20-character message.
+- **Via a repeater or hotspot**: a channel marked so (the CPS's "Via repeater / hotspot", or the **RPT** row of the
+  channel details on the radio, LEFT / RIGHT) sends RPT1 = the repeater's callsign + module (`VA3BPF B`), RPT2 = its
+  callsign + G; otherwise simplex (DIRECT).
+- Received by software demodulation (GMSK) and our own D-STAR vocoder, transmitted with our own D-STAR encoder; tested
+  with an MMDVM hotspot (it receives our transmissions at 0.0 % BER).
+- The CPS does not support D-STAR channels yet: use the VFO, or set a channel's mode to D-STAR in its details on the radio.
+
 ### VFO quick menu (menu key)
 
 <img src="manual/en/vfo-menu.png" alt="VFO quick menu"> <img src="manual/en/vfo-menu-2.png" alt="VFO quick menu 2"> <img src="manual/en/vfo-menu-3.png" alt="VFO quick menu 3">
@@ -268,23 +297,25 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
 
 ## 5. Receiving
 
-<img src="manual/en/receive-vfo.png" alt="DMR receive (VFO)"> <img src="manual/en/receive-channel.png" alt="DMR receive (channel)">
+<img src="manual/en/receive-vfo.png" alt="DMR receive">
 
-- A received signal: the whole status bar green, the signal bars lit, the S meter value in green; above S9
-  the excess is shown in small red figures (`+xxdB`).
-- The S meter's scale: S1 at -121 dBm, 6 dB a unit, S9 at -73 dBm. The signal bars follow it: one from S1, all from
-  S8. A quiet channel outdoors shows S0; indoors, the noise of computers and other electronics can light a unit or
-  two.
+- A received signal: the whole status bar green, the S meter value in green; above S9 the excess is shown in small
+  red figures (`+xxdB`).
+- The S meter's scale: S1 at -121 dBm, 6 dB a unit, S9 at -73 dBm; its bar goes from green to yellow, red over S9. A
+  quiet channel outdoors shows S0; indoors, the noise of computers and other electronics can light a unit or two.
 - DMR, the caller panel (its lines stay where they are, whatever is known):
   - the channel or VFO name, and on the right the caller's DMR ID;
-  - the caller's callsign, large (its DMR ID when not known);
-  - the name, the city and state, the country (from the DMR ID database, see
-    [13](#13-cps-hotspot-firmware-update); the city and state can be hidden: Display options → Caller's place). The
-    country also shows without the database: it comes from the ID's first 3 digits;
-  - the position: the pin lights up when the call carries one (ETSI GPS Info, as sent by other radios), with the
-    distance and the direction from your position ("12.3 km NE"); without your position, the caller's coordinates;
-  - the talk group (or whom a private call is for): a group call contact's name with its number after it in small
-    (P25 and NXDN calls too), the S meter, the bottom bar as on the screen under it.
+  - the caller's card: the callsign, large (its DMR ID when not known); the name, the city and state, the country
+    (from the DMR ID database, see [13](#13-cps-hotspot-firmware-update); the city and state can be hidden: Display
+    options → Caller's place). The country also shows without the database: it comes from the ID's first 3 digits;
+  - the position: when the call carries one (ETSI GPS Info, as sent by other radios), the pin with the distance and
+    the direction from your position ("12.3 km NE") on the right of the country's line; without your position, the
+    caller's coordinates;
+  - at the card's foot, under a hairline, the radio's receive and transmit frequencies (receive in white, transmit in
+    red; `--` on a receive-only channel; none when the channel's frequencies are hidden);
+  - under the card: the talk group (or whom a private call is for: a group call contact's name with its number after
+    it, P25 and NXDN calls too) and the call's time; the S meter; the bottom bar as on the screen under it, DMR's
+    timeslot and colour code on its right.
   The caller shows within about 0.7 s. Names come from the contacts, the DMR ID database, or the caller's talker alias.
 - Calls go into Last heard. **SK2** calls back the talk group just heard (a private call: the caller).
 - On DMR and P25 channels, the channel screen shows the last two callers of Last heard of that same protocol (callsign
@@ -342,6 +373,10 @@ While transmitting:
   The menu key on a row unlocks it, the last row unlocks them all.
 - Radio options: Scan delay (how long it stays), Scan dwell (the time on each channel / frequency), Scan mode (Hold /
   Pause / Stop), Scan On Boot.
+- **Scan On Boot** on: at power on, once the channel or VFO screen the radio starts on shows (after the PIN or the
+  boot screen), the radio tries to start its scan by itself, as **SK1 + ▲** would (without the error beep when
+  there is nothing to scan). No boot scan with dual watch on, or when the radio starts on the FM radio. The setting takes effect
+  at the next power on.
 - DMR, P25 and NXDN channels take at least 50 ms each; where the signal strength rises over the noise, the scan waits up to
   0.4 s for the DMR sync (P25: a data unit), then up to 3 s for the audio, so it also stops in the middle of a call.
 
@@ -358,7 +393,8 @@ screen with one more path watched: the **selected path** is the home screen's ch
   then the menu key (OK). The channel / VFO in use becomes
   the selected path, on top; the other path is the other one of the last time (the first time VFO A, or VFO B when
   VFO A is in use).
-- **Select**: ▲ / ▼ select the upper / lower path, which has the `PTT` badge; the home screen goes to it too.
+- **Select**: ▲ / ▼ select the upper / lower path, framed in the highlight colour, with the red transmit tag at its
+  header's far right; the home screen goes to it too.
 - **Change the selected path** as on the channel / VFO screen: the knob steps the channel or the frequency (on a VFO,
   SK2 + ▲ ▼ choose receive or transmit; the one changed has a green or red ^ under the digits its step changes, as on the VFO screen); the digits enter a channel
   number or a frequency; ◀ ▶ talk group or squelch; SK2 + ◀ ▶ power; \*, # and the SK1 / SK2 combinations as there;
@@ -370,12 +406,14 @@ screen with one more path watched: the **selected path** is the home screen's ch
 - A P25 path can be a trunked system's control channel ([P25 trunk following](#p25-trunk-following)): a grant it
   follows keeps the radio on the call; the control channel alone doesn't hold the
   path. There is one receiver: calls can be missed while it is on the other path.
-- Each path: channel number or VFO, mode and power; the name large; the receive and transmit frequencies; the
-  timeslot and talk group, or the tone.
-- A path with a signal: a green bar on its left, its S meter on the last line. A DMR call: the caller's callsign
-  replaces the name (its ID when not known), the ID goes top right and the path's name to the left of the header.
+- Each path on a card: channel number or VFO, mode and power; the name large; the receive and transmit frequencies
+  (receive white, transmit red); DMR the timeslot, colour code and talk group, FM the tone and the squelch; the S
+  meter's bar at the bottom.
+- A path with a signal: framed in green, its card faintly tinted green, the other faded, its S meter's bar lit. A DMR
+  call: the caller's callsign replaces the name (its ID when not known), the ID goes to the header's right and the
+  path's name to its left.
 - **Transmit**: on the selected path; within 10 s after a signal on the other path, the PTT answers on that path (the
-  `PTT` badge is there then).
+  red transmit tag is there then; it keeps its place, nothing jumps when it moves).
 - Bottom bar: Menu on the left; on the right where the back key goes (VFO or Channel), Close while SK2 is held.
 - **Switch it off**: **SK2 + back key**, or Dual Watch (the first item) in the selected path's menu (menu key);
   starting a scan (SK1 + ▲ ▼) switches it off too. Off: back on the selected path's home screen. Menu key held: the
@@ -436,7 +474,8 @@ dBm (large), S meter, frequency and mode. * shows the raw signal and noise readi
 
 <img src="manual/en/fm-radio.png" alt="FM radio">
 
-87 – 108 MHz broadcast, with the RDS station name and text, stereo in the status bar.
+87 – 108 MHz broadcast: the frequency top left with the RDS station name under it, the signal top right (dBm and
+green bars), the 88 – 108 dial in the middle, the RDS text under it; stereo in the status bar.
 
 - Knob or ◀ ▶: 100 kHz steps; **#** / **\***: seek up / down; digits: a frequency (`999` = 99.9 MHz, `1071` =
   107.1 MHz);
@@ -805,4 +844,5 @@ firmware: see the README.
   ID to callsign database yet.
 - M17: simplex voice and text messages only (no other packet data, no encryption), always to ALL; the voice is duller than DMR / NXDN (Codec 2 3200).
 - YSF: DN (V/D mode 2) simplex voice only, always to ALL; VW (full rate) is shown, not played; no Wires-X, GPS, pictures or other data.
+- D-STAR: voice and the message (no GPS / D-PRS, fast data); one repeater (the CPS's General page); YOUR set in the CPS only; tone frames are not played.
 - Not fully tested on the air yet: the hotspot's CW ID, satellite passes, talkaround, distance sort.

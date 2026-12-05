@@ -51,6 +51,7 @@
 #include "list_screen.h"
 #include "settings.h"
 #include "codeplug.h"
+#include "dstar_radio.h"
 #include "codeplug_text.h"
 #include "vfo_screen.h"
 #include "channel_screen.h"
@@ -120,11 +121,6 @@ enum {
 #define FREQ_DOT_AFTER 3
 #define VALUE_SIZE     32
 
-// Layout of the number entry (the main firmware's widgetDigitEntryDraw() at WIDGET_MAIN_TOP + 10)
-#define ENTRY_LABEL_Y  (WIDGET_MAIN_TOP + 14)
-#define ENTRY_DIGITS_Y (ENTRY_LABEL_Y + 26)
-#define ENTRY_HINT_Y   (ENTRY_DIGITS_Y + 56)
-
 // Repeater shifts of LEFT / RIGHT on Rx / Tx, in 100 kHz
 static const uint8_t shifts[] = {0, 6, 10, 15, 16, 20, 46, 50, 70, 76, 90, 94};
 #define SHIFT_MAX ((int)(sizeof(shifts) / sizeof(shifts[0])) - 1)
@@ -177,6 +173,11 @@ static bool is_m17(void)
 static bool is_ysf(void)
 {
     return edit->mode == CODEPLUG_MODE_YSF;
+}
+
+static bool is_dstar(void)
+{
+    return edit->mode == CODEPLUG_MODE_DSTAR;
 }
 
 // P25's NAC (codeplug.h): LEFT / RIGHT 1, held 0x10 (0x000 - 0xFFF; 0xF7E receives any)
@@ -324,7 +325,8 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
         case ITEM_MODE: // FM, AM, USB, LSB, DMR (DMR is 12.5 kHz)
             edit->mode = codeplug_mode_step_for_frequency(edit->rx_freq, edit->mode, direction);
             if ((edit->mode == CODEPLUG_MODE_DMR) || (edit->mode == CODEPLUG_MODE_NXDN) ||
-                (edit->mode == CODEPLUG_MODE_M17) || (edit->mode == CODEPLUG_MODE_YSF)) {
+                (edit->mode == CODEPLUG_MODE_M17) || (edit->mode == CODEPLUG_MODE_YSF) ||
+                (edit->mode == CODEPLUG_MODE_DSTAR)) {
                 set_bit(&edit->flag4, FLAG4_BANDWIDTH_25K, false);
             }
             if (edit->mode == CODEPLUG_MODE_NXDN) {
@@ -349,6 +351,8 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
                 uint8_t dgid = codeplug_ysf_dgid(edit);
                 step_value(&dgid, direction * (fast ? 10 : 1), 0, CODEPLUG_YSF_DGID_MAX);
                 codeplug_set_ysf_dgid(edit, dgid);
+            } else if (is_dstar()) { // simplex, or via the D-STAR settings' repeater
+                codeplug_set_dstar_via_repeater(edit, !codeplug_dstar_via_repeater(edit));
             } else if (!fm) {
                 uint8_t cc = codeplug_colour_code(edit); // from the colour code in use (the byte may hold a NAC)
                 step_value(&cc, direction, 0, COLOUR_CODE_MAX);
@@ -362,7 +366,7 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
             break;
         case ITEM_RX_CSS:
         case ITEM_TX_CSS:
-            if (fm && !aprs && !is_nxdn() && !is_m17() && !is_ysf()) {
+            if (fm && !aprs && !is_nxdn() && !is_m17() && !is_ysf() && !is_dstar()) {
                 {
                     uint16_t *tone = ((item == ITEM_RX_CSS) ? &edit->rx_tone : &edit->tx_tone);
 
@@ -371,7 +375,7 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
             }
             break;
         case ITEM_BANDWIDTH:
-            if (fm && !is_nxdn() && !is_m17() && !is_ysf()) {
+            if (fm && !is_nxdn() && !is_m17() && !is_ysf() && !is_dstar()) {
                 set_bit(&edit->flag4, FLAG4_BANDWIDTH_25K, on);
             }
             break;
@@ -451,9 +455,16 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
     }
 }
 
-static const char *yes_no(bool yes)
+static const char *on_off(bool on)
 {
-    return text(yes ? TEXT_YES : TEXT_NO);
+    return text(on ? TEXT_ON : TEXT_OFF);
+}
+
+// A bool of the channel: a switch (list_view.c)
+static bool item_is_bool(int item)
+{
+    return (item == ITEM_RX_ONLY) || (item == ITEM_P25_TRUNK) || (item == ITEM_ZONE_SKIP) || (item == ITEM_ALL_SKIP) ||
+           (item == ITEM_VOX) || (item == ITEM_BEEP) || (item == ITEM_ECO) || (item == ITEM_FORCE_DMO);
 }
 
 static void format_frequency(uint32_t frequency, char *out, size_t size)
@@ -548,6 +559,13 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             } else if (is_ysf()) {
                 snprintf(label, label_size, "DG-ID");
                 snprintf(out, size, "%u", codeplug_ysf_dgid(edit)); // transmitted; any received
+            } else if (is_dstar()) {
+                snprintf(label, label_size, "RPT");
+                if (codeplug_dstar_via_repeater(edit)) {
+                    dstar_radio_repeater(out, size); // "VA3BPF B" (the D-STAR settings), or "-" if none set
+                } else {
+                    snprintf(out, size, "DIRECT");
+                }
             } else if (fm) {
                 snprintf(out, size, "%s", na);
             } else {
@@ -590,13 +608,13 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
         }
         case ITEM_RX_CSS:
             format_css(text(TEXT_RX), edit->rx_tone, label, label_size, out, size);
-            if (is_nxdn() || is_m17() || is_ysf()) {
+            if (is_nxdn() || is_m17() || is_ysf() || is_dstar()) {
                 snprintf(out, size, "%s", na);
             }
             break;
         case ITEM_TX_CSS:
             format_css(text(TEXT_TX), edit->tx_tone, label, label_size, out, size);
-            if (is_nxdn() || is_m17() || is_ysf()) {
+            if (is_nxdn() || is_m17() || is_ysf() || is_dstar()) {
                 snprintf(out, size, "%s", na);
             }
             break;
@@ -605,7 +623,8 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
                 snprintf(out, size, "6.25kHz");
                 break;
             }
-            snprintf(out, size, "%s", ((!fm || is_m17() || is_ysf()) ? ((is_m17() || is_ysf()) ? "12.5kHz" : na)
+            snprintf(out, size, "%s", ((!fm || is_m17() || is_ysf() || is_dstar())
+                                           ? ((is_m17() || is_ysf() || is_dstar()) ? "12.5kHz" : na)
                                                        : ((edit->flag4 & FLAG4_BANDWIDTH_25K) ? "25kHz" : "12.5kHz")));
             break;
         case ITEM_STEP: {
@@ -622,16 +641,16 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             }
             break;
         case ITEM_RX_ONLY:
-            snprintf(out, size, "%s", yes_no(edit->flag4 & FLAG4_RX_ONLY));
+            snprintf(out, size, "%s", on_off(edit->flag4 & FLAG4_RX_ONLY));
             break;
         case ITEM_P25_TRUNK:
-            snprintf(out, size, "%s", is_p25() ? yes_no(codeplug_channel_p25_trunk(edit)) : na);
+            snprintf(out, size, "%s", is_p25() ? on_off(codeplug_channel_p25_trunk(edit)) : na);
             break;
         case ITEM_ZONE_SKIP:
-            snprintf(out, size, "%s", yes_no(edit->flag4 & FLAG4_ZONE_SKIP));
+            snprintf(out, size, "%s", on_off(edit->flag4 & FLAG4_ZONE_SKIP));
             break;
         case ITEM_ALL_SKIP:
-            snprintf(out, size, "%s", yes_no(edit->flag4 & FLAG4_ALL_SKIP));
+            snprintf(out, size, "%s", on_off(edit->flag4 & FLAG4_ALL_SKIP));
             break;
         case ITEM_VOX:
             snprintf(label, label_size, "%s", text(TEXT_VOX));
@@ -645,7 +664,7 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             } else if (edit->libre_dmr_power == 0) {
                 snprintf(out, size, "%s", text(TEXT_FROM_MASTER));
             } else {
-                snprintf(out, size, "%s", bottom_bar_power_label((edit->libre_dmr_power - 1) % POWER_MAX));
+                snprintf(out, size, "%s", bars_power_label((edit->libre_dmr_power - 1) % POWER_MAX));
             }
             break;
         case ITEM_SQUELCH:
@@ -658,10 +677,10 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             }
             break;
         case ITEM_BEEP:
-            snprintf(out, size, "%s", yes_no(!(edit->libre_dmr_flag1 & FLAG1_NO_BEEP)));
+            snprintf(out, size, "%s", on_off(!(edit->libre_dmr_flag1 & FLAG1_NO_BEEP)));
             break;
         case ITEM_ECO:
-            snprintf(out, size, "%s", yes_no(!(edit->libre_dmr_flag1 & FLAG1_NO_ECO)));
+            snprintf(out, size, "%s", on_off(!(edit->libre_dmr_flag1 & FLAG1_NO_ECO)));
             break;
         case ITEM_TA_TX_TS1:
         case ITEM_TA_TX_TS2: {
@@ -684,7 +703,7 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             }
             break;
         case ITEM_FORCE_DMO:
-            snprintf(out, size, "%s", (fm ? na : yes_no(edit->libre_dmr_flag1 & FLAG1_FORCE_DMO)));
+            snprintf(out, size, "%s", (fm ? na : on_off(edit->libre_dmr_flag1 & FLAG1_FORCE_DMO)));
             break;
         default:
             break;
@@ -896,21 +915,44 @@ static bool handle(const ui_event_t *ev)
     return false;
 }
 
-// The number being entered, as the VFO screen: entered digits, unlit zeros, the next one underlined
+// The number being entered on a card as the VFO's frequencies: its name in the top-left corner, entered digits, unlit
+// zeros, the next one underlined. A frequency in the VFO's digits on the receive or transmit colour, "MHz" in the
+// top-right corner; the DMR ID large on the accent colour (as number_entry.c's)
 static void draw_entry(int item)
 {
+    const int32_t card_y = HEADER_LINE_Y + 6;
+    const int32_t card_h = 68;
     bool id = (item == ITEM_DMR_ID);
+    // a frequency: after the card's colour edge (the frequency cards only have one), the ID on a plain card
+    const int32_t x = id ? (WIDGET_SAFE + 10) : (WIDGET_SAFE + CARD_EDGE + 8);
+    theme_colour_t colour = id ? THEME_COLOUR_ACCENT : ((item == ITEM_TX) ? THEME_COLOUR_TX : THEME_COLOUR_RX);
 
-    list_view_draw_title(text(TEXT_CHANNEL_DETAILS), NULL);
-    draw_text(WIDGET_MARGIN, ENTRY_LABEL_Y,
-              (id ? text(TEXT_DMR_ID) : text((item == ITEM_TX) ? TEXT_UI_TX : TEXT_UI_RX)), &font_roboto17,
-              FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
-
-    digit_entry_draw(&entry, WIDGET_MARGIN, ENTRY_DIGITS_Y);
-    if (!id) {
-        draw_text(WIDGET_MARGIN, ENTRY_HINT_Y, "MHz", &font_roboto17, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_LABEL);
+    bars_draw_title(text(TEXT_CHANNEL_DETAILS), NULL);
+    card_draw(card_y, card_y + card_h, CARD_RADIUS, !id, theme_colour(colour));
+    draw_text(x, card_y + 3, (id ? text(TEXT_DMR_ID) : text((item == ITEM_TX) ? TEXT_UI_TX : TEXT_UI_RX)),
+              &font_roboto12_bold, FONT_ALIGN_LEFT, colour);
+    if (id) {
+        digit_entry_draw(&entry, x, card_y + 10); // roboto44: the digits' baseline 51 rows down the card
+    } else {
+        draw_text(FB_WIDTH - WIDGET_SAFE - 8, card_y + 3, "MHz", &font_roboto12, FONT_ALIGN_RIGHT,
+                  THEME_COLOUR_TEXT_DIM);
+        (void)digit_entry_draw_freq(&entry, x, card_y + 51 - FREQ_STYLE_VFO.large->ascent, &FREQ_STYLE_VFO);
     }
-    bottom_bar_draw_soft_keys(text(TEXT_UI_OK), text(TEXT_UI_DELETE));
+    bars_draw_keys(text(TEXT_UI_OK), text(TEXT_UI_DELETE));
+}
+
+// The item's value differs from the one it had when the screen was entered (the copy kept to put back): in the accent
+// colour, as a settings list's
+static bool value_changed(int item, const char *value)
+{
+    codeplug_channel_t *now = edit;
+    char label[VALUE_SIZE];
+    char before[VALUE_SIZE * 2];
+
+    edit = &original; // format_item() shows edit's
+    format_item(item, label, sizeof(label), before, sizeof(before));
+    edit = now;
+    return strcmp(before, value) != 0;
 }
 
 static void draw(void)
@@ -919,9 +961,9 @@ static void draw(void)
     char position[16];
 
     if (ref == 0) {
-        list_view_draw_title(text(TEXT_CHANNEL_DETAILS), NULL);
+        bars_draw_title(text(TEXT_CHANNEL_DETAILS), NULL);
         list_view_draw_text(text(TEXT_NONE), NULL, THEME_COLOUR_TEXT_LABEL);
-        bottom_bar_draw_soft_keys(NULL, text(TEXT_UI_BACK));
+        bars_draw_keys(NULL, text(TEXT_UI_BACK));
         return;
     }
     if (digit_entry_active(&entry)) {
@@ -930,7 +972,7 @@ static void draw(void)
     }
 
     snprintf(position, sizeof(position), "%d/%d", current + 1, ITEM_COUNT);
-    list_view_draw_title(text(TEXT_CHANNEL_DETAILS), position);
+    bars_draw_title(text(TEXT_CHANNEL_DETAILS), position);
 
     for (int row = 0; row < LIST_VIEW_ROWS; row++) {
         int item = list_row_index(row, current, ITEM_COUNT);
@@ -947,6 +989,9 @@ static void draw(void)
             .name = label,
             .value = value,
             .selected = (item == current),
+            .adjustable = (item != ITEM_NAME) && (item != ITEM_DMR_ID) && (strcmp(value, text(TEXT_N_A)) != 0),
+            .is_bool = item_is_bool(item),
+            .changed = value_changed(item, value),
             .cursor =
                 (((item == ITEM_NAME) && (item == current) && name_editable) ? text_entry_cursor(&name_entry, 0) : 0),
         };
@@ -956,9 +1001,9 @@ static void draw(void)
 
     // changed: OK (written, home) / Cancel (put back); else Back only
     if (changed()) {
-        bottom_bar_draw_soft_keys(text(TEXT_UI_OK), text(TEXT_UI_CANCEL));
+        bars_draw_keys(text(TEXT_UI_OK), text(TEXT_UI_CANCEL));
     } else {
-        bottom_bar_draw_soft_keys(NULL, text(TEXT_UI_BACK));
+        bars_draw_keys(NULL, text(TEXT_UI_BACK));
     }
 }
 

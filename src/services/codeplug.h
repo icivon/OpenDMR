@@ -55,17 +55,18 @@ typedef enum {
     CODEPLUG_MODE_NXDN = 6,
     CODEPLUG_MODE_M17 = 7,
     CODEPLUG_MODE_YSF = 8,
+    CODEPLUG_MODE_DSTAR = 9,
     CODEPLUG_MODES
 } codeplug_mode_t;
 
 static inline bool codeplug_mode_is_analog(uint8_t mode)
 {
     return (mode != CODEPLUG_MODE_DMR) && (mode != CODEPLUG_MODE_P25) && (mode != CODEPLUG_MODE_NXDN) &&
-           (mode != CODEPLUG_MODE_M17) && (mode != CODEPLUG_MODE_YSF);
+           (mode != CODEPLUG_MODE_M17) && (mode != CODEPLUG_MODE_YSF) && (mode != CODEPLUG_MODE_DSTAR);
 }
 
-// DMR, P25, NXDN, M17 and YSF: the FD6818 set up as for DMR (the HR_C7000 demodulates 4FSK; NXDN: it records the
-// discriminator)
+// DMR, P25, NXDN, M17, YSF and D-STAR: the FD6818 set up as for DMR (the HR_C7000 demodulates 4FSK; the software
+// receivers: it records the discriminator)
 static inline bool codeplug_mode_is_digital(uint8_t mode)
 {
     return !codeplug_mode_is_analog(mode);
@@ -80,11 +81,12 @@ static inline bool codeplug_mode_is_ssb(uint8_t mode)
 static inline bool codeplug_mode_can_transmit(uint8_t mode)
 {
     return (mode == CODEPLUG_MODE_FM) || (mode == CODEPLUG_MODE_DMR) || (mode == CODEPLUG_MODE_P25) ||
-           (mode == CODEPLUG_MODE_NXDN) || (mode == CODEPLUG_MODE_M17) || (mode == CODEPLUG_MODE_YSF);
+           (mode == CODEPLUG_MODE_NXDN) || (mode == CODEPLUG_MODE_M17) || (mode == CODEPLUG_MODE_YSF) ||
+           (mode == CODEPLUG_MODE_DSTAR);
 }
 
-const char *codeplug_mode_name(uint8_t mode);  // "FM", "DMR", "AM", "USB", "LSB", "P25", "NXDN", "M17", "YSF"
-// the mode key's order: FM, AM, USB, LSB, DMR, P25, NXDN, M17, YSF
+const char *codeplug_mode_name(uint8_t mode); // "FM", "DMR", "AM", "USB", "LSB", "P25", "NXDN", "M17", "YSF", "D-STAR"
+// the mode key's order: FM, AM, USB, LSB, DMR, P25, NXDN, M17, YSF, D-STAR
 uint8_t codeplug_mode_step(uint8_t mode, int direction);
 uint8_t codeplug_mode_for_frequency(uint32_t frequency, uint8_t mode);
 uint8_t codeplug_mode_step_for_frequency(uint32_t frequency, uint8_t mode, int direction);
@@ -214,6 +216,20 @@ static inline void codeplug_set_ysf_dgid(codeplug_channel_t *channel, uint8_t dg
 {
     channel->tx_colour = (dgid <= CODEPLUG_YSF_DGID_MAX) ? dgid : 0;
     channel->unused2 = CODEPLUG_YSF_DGID_TAG;
+}
+
+// D-STAR channels (and VFOs): bit 0 of the same byte, with its own tag in unused2 (0xB1: a YSF DG-ID or a colour code
+// left there is not taken for it): via the repeater or hotspot of the D-STAR settings (RPT1 its callsign + module,
+// RPT2 + G), else simplex (DIRECT)
+#define CODEPLUG_DSTAR_TAG 0xB1
+static inline bool codeplug_dstar_via_repeater(const codeplug_channel_t *channel)
+{
+    return (channel->unused2 == CODEPLUG_DSTAR_TAG) && (channel->tx_colour & 1);
+}
+static inline void codeplug_set_dstar_via_repeater(codeplug_channel_t *channel, bool on)
+{
+    channel->tx_colour = on ? 1 : 0;
+    channel->unused2 = CODEPLUG_DSTAR_TAG;
 }
 
 typedef struct {

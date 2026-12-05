@@ -52,6 +52,7 @@
 #include "nxdn_radio.h"
 #include "m17_radio.h"
 #include "ysf_radio.h"
+#include "dstar_radio.h"
 #include "dmr_soft.h"
 #include "radio_internal.h"
 
@@ -92,6 +93,7 @@ static volatile uint8_t signal_raw = 0;
 static volatile uint8_t noise_raw = 255;
 static uint8_t samples[SIGNAL_SAMPLES];
 static uint8_t sample_index = 0;
+static bool samples_empty = true; // tuned: the next reading fills them all
 static volatile uint8_t signal_shown = 0;
 static TickType_t last_signal_post; // the UI's redraw of the meter is rate-limited
 
@@ -448,6 +450,10 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         ysf_radio_stop();
         rs.ysf_running = false;
     }
+    if (rs.dstar_running) {
+        dstar_radio_stop();
+        rs.dstar_running = false;
+    }
     if (rs.dmrs_running) {
         dmr_soft_stop();
         rs.dmrs_running = false;
@@ -477,15 +483,8 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     // The mic to the FD6818 for FM (high), to the modem's codec for DMR (low), set with the mode as the stock firmware
     // does: switched at each DMR transmission, it put a DC step and a click (to -32000) into the first 100 ms of the
     // capture, sent as a pop at the start of every transmission
-    // The mic as the mode needs it, receive and transmit alike: switched at each PTT it put a DC step (to -32000) into
-    // the first 100 ms of the capture, heard as a pop when the key went down. Parked on the FD6818 it was no help
-    // against the standby noise after all - that was the FM audio path (AUDIO_CONTROL bit 6, see tune_channel())
-#if BOARD_MIC_SAME_LEVEL_FOR_ANALOG
-    gpio_output(PIN_MIC_MUT, PIN_MIC_MUT_TO_MODEM);
-#else
-    gpio_output(PIN_MIC_MUT, is_analog() ? PIN_MIC_MUT_TO_FD6818 : PIN_MIC_MUT_TO_MODEM);
-#endif
-    memset(samples, 0, sizeof(samples));
+    gpio_output(PIN_MIC_MUT, is_analog());
+    samples_empty = true;
     signal_shown = 0;
     if (rs.dmr_running && (!rs.has_channel || is_analog())) {
         dmr_leave();
@@ -554,6 +553,11 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
             ysf_radio_start();
             rs.ysf_running = true;
         }
+        // D-STAR: the same, GMSK (dstar_radio.c)
+        if (rs.channel.mode == CODEPLUG_MODE_DSTAR) {
+            dstar_radio_start();
+            rs.dstar_running = true;
+        }
         // DMR: received in software the same way (dmr_soft.c); the engine stands aside but transmits
         if ((rs.channel.mode == CODEPLUG_MODE_DMR) && dmr_soft_wanted()) {
             dmr_soft_start();
@@ -574,6 +578,15 @@ static void RAM_CODE add_sample(uint8_t signal)
     last_sample_at = xTaskGetTickCount();
 #endif
 
+    // after a change of channel: the average from the first reading, not climbing from 0 (a dual watch's path, 135 ms,
+    // never got to half its signal, and each step of the climb was a UI_DATA_SIGNAL: 70 a second)
+    if (samples_empty) {
+        if ((int32_t)(xTaskGetTickCount() - settled_at) < 0) {
+            return; // the reading not settled yet (rx_settle())
+        }
+        samples_empty = false;
+        memset(samples, signal, sizeof(samples));
+    }
     samples[sample_index] = signal;
     sample_index = (uint8_t)((sample_index + 1) % SIGNAL_SAMPLES);
     for (int i = 0; i < SIGNAL_SAMPLES; i++) {
@@ -644,6 +657,9 @@ void radio_signal_sample(void)
 
 void radio_set_scanning(bool on)
 {
+    if (on && !rs.dual_watch) { // a scan, not the dual watch (radio_set_dual_watch() comes first)
+        radio_monitor(NULL);
+    }
     rs.is_scanning = on;
 }
 
@@ -786,14 +802,21 @@ void dmr_signal(void)
     }
 }
 
+// The monitor on this channel (radio_monitor())
+static bool RAM_CODE monitored(void)
+{
+    return rs.monitor && (rs.channel.rx_freq == rs.monitor_freq) && (rs.channel.mode == rs.monitor_mode);
+}
+
 void RAM_CODE squelch_check(void)
 {
     uint8_t signal;
     uint8_t noise;
     bool fm = is_fm();
-    int level = fm ? squelch_level() : rssi_squelch_level();
+    bool monitor = monitored(); // held open: FM over any noise reading, AM / SSB from 0
+    int level = monitor ? (fm ? SQUELCH_OPEN : 0) : (fm ? squelch_level() : rssi_squelch_level());
     // the receive tone of the channel, unless the analog filter of the quick menu is "none" (trxAnalogFilterLevel)
-    bool tone = fm && (rs.channel.rx_tone != CODEPLUG_CSS_NONE) && (settings.analog_filter_level != 0);
+    bool tone = fm && !monitor && (rs.channel.rx_tone != CODEPLUG_CSS_NONE) && (settings.analog_filter_level != 0);
     bool open;
     bool close;
 

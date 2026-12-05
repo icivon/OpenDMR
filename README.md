@@ -6,20 +6,20 @@
 源码公开：非商业用途可以自由使用、修改、传播；商用须经作者同意（见「许可」）。
 
 - 在 FreeRTOS 上重写，功能从 RA4FHE（Alexey）的 OpenDM32（OpenGD77 的 DM-32 移植，uC/OS-III）搬过来；
-- 界面重新设计（240×320 原生分辨率，中文 / English / Español）；
+- 界面重新设计：240×320 原生分辨率的真彩卡片界面，六个主题；界面语言中文 / English / Español / Türkçe；
 - DMR 用我们自己的 AMBE+2 兼容声码器（子模块 `vocoder/`），P25 用我们自己的 IMBE 声码器和空中接口（子模块 `p25/`），
   **不含任何原厂代码**。
 
-功能：DMR / FM / **P25**（Phase 1 直通组呼）/ **NXDN**（NXDN48 直通组呼和个呼）/ **M17** / **YSF**（System Fusion DN 直通）收发、信道和 VFO、扫描、双守、联系人、最近通话、FM 收音机、GPS、APRS 信标、业余卫星过境、
+功能：DMR / FM / **P25**（Phase 1 直通组呼）/ **NXDN**（NXDN48 直通组呼和个呼）/ **M17** / **YSF**（System Fusion DN 直通）/ **D-STAR** 收发、信道和 VFO、扫描、双守、联系人、最近通话、FM 收音机、GPS、APRS 信标、业余卫星过境、
 DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](docs/manual.md)。
 
 <p align="center">
-  <img src="docs/manual/zh/channel.png" width="240" alt="DMR 接收">
+  <img src="docs/manual/zh/channel-idle.png" width="240" alt="信道">
   <img src="docs/manual/zh/vfo-idle.png" width="240" alt="VFO">
   <img src="docs/manual/zh/main-menu.png" width="240" alt="主菜单">
 </p>
 <p align="center">
-  <img src="docs/manual/zh/last-heard.png" width="240" alt="最近通话">
+  <img src="docs/manual/zh/dual-watch.png" width="240" alt="双守">
   <img src="docs/manual/zh/gps.png" width="240" alt="GPS">
   <img src="docs/manual/zh/fm-radio.png" width="240" alt="FM 收音机">
 </p>
@@ -41,6 +41,7 @@ DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](d
 | `vocoder/` | 子模块，仓库 [va3bpf/dmr-vocoder](https://github.com/va3bpf/dmr-vocoder)：我们的 DMR 声码器（AMBE+2 兼容），算法、Python 验证、定点 C（`c/ambe/`，固件直接用）、测试、文档 |
 | `p25/` | 子模块，仓库 [va3bpf/p25-core](https://github.com/va3bpf/p25-core)：P25 Phase 1 的 IMBE 声码器和空中接口（帧、纠错），C 代码和电脑上的测试；电台这一侧见 [docs/p25.md](docs/p25.md) |
 | `ysf/` | YSF（System Fusion）的资料和测试工具：[README.md](ysf/README.md) 是过程和结果，[facts.md](ysf/facts.md) 是从八重洲公开规范整理的空中接口，`py/` 模型、解调、电台和热点测试，`c/` 在电脑上编译固件的 YSF 部分 |
+| `dstar/` | D-STAR 的资料和测试工具：[README.md](dstar/README.md) 是过程和结果，[facts.md](dstar/facts.md) 是从 JARL 公开标准整理的空中接口，`py/` 模型、解调、热点测试，`c/` 在电脑上编译固件的 D-STAR 部分 |
 | `nxdn/` | NXDN48 的研究和测试工具（自己按公开的 NXDN TS 1-A 写的）：[README.md](nxdn/README.md) 是过程和结果，`py/` 解调、帧、发射、和热点互通测试的脚本，`c/` 在电脑上编译固件的 NXDN 部分做对照 |
 | `docs/` | [安装手册](docs/installation.md)、[使用说明书](docs/manual.md)（截图在 `docs/manual/`）；开发文档：[architecture.md](docs/architecture.md)（架构）、[ui-design.md](docs/ui-design.md)（界面设计和界面框架）、[coding-style.md](docs/coding-style.md)、[fd6818-registers.md](docs/fd6818-registers.md)（射频芯片寄存器）、[i18n.md](docs/i18n.md)（多语言设计，想加语言的看这里） |
 | `tools/backup/` | `dm32_dump.py`：走芯片引导程序的备份 / 写入工具（和它上传到电台的 `dumper/`） |
@@ -136,6 +137,7 @@ py tools\release\make_release.py --publish    # 再建 GitHub Release（tag v<�
 | `vocoder/` | 自己写的；解码器从 mbelib（ISC）移植。AMBE+2 是 DVSI 的专利技术，商用前要做专利检索 |
 | `p25/` | 自己写的；IMBE 参数解码和表从 mbelib、帧内位置从 DSD 移植（ISC）。IMBE 也是 DVSI 的技术，同上 |
 | `ysf/`、`src/services/ysf_*` | 自己写的，依据八重洲公开的《Amateur Radio Digital Standards》；MMDVMHost 等开源实现只读了文档和事实（数值、表格），没有用代码。语音用 AMBE+2，同 `vocoder/` |
+| `dstar/`、`src/services/dstar_*` | 自己写的，依据 JARL 公开的 D-STAR 标准 STD 7.0；DSD 的帧头代码是 GPL，没有用；MMDVM 只用了串口协议的事实。语音是 AMBE 3600x2400（DVSI 的技术，同 `vocoder/`），码表来自 mbelib（ISC） |
 | `nxdn/`、`src/services/nxdn_*` | 自己写的，只依据公开的 NXDN TS 1-A 规范，没有用别人的代码。NXDN 的语音用 AMBE+2，同 `vocoder/` |
 | 字体 `tools/fonts/ttf/` | Roboto Condensed、Noto Sans SC，都是 SIL Open Font License 1.1（许可文本在同一目录） |
 

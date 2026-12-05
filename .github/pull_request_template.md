@@ -1,7 +1,8 @@
 <!--
 Thanks! Please read CONTRIBUTING.md first. A clear issue (bug, idea, design or fix described) often helps more than
 a pull request, and we would rather have one than an AI-generated pull request.
-Open this as a draft until the checklist is done: only pull requests marked "Ready for review" are reviewed.
+Open it only when the checklist is done and it was tested on a radio: untested pull requests are closed, drafts
+are closed after 7 days, and pull requests to main are closed. A new feature needs an agreed issue first.
 -->
 
 ## What and why
