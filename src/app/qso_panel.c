@@ -150,7 +150,7 @@ static void caller_text(uint32_t id, char *out, size_t size)
     // Search all last heard entries for this ID (not just position 0) because the
     // talker alias arrives in a separate LC block and may not be at position 0 yet
     for (int i = 0; i < last_heard_count(); i++) {
-        if (last_heard_get(i, &entry) && (entry.id == id)) {
+        if (last_heard_get(i, &entry) && !last_heard_is_callsign(&entry) && (entry.id == id)) {
             bool alias = (entry.talker_alias[0] != 0) && (dmr_ids_talker_alias_first() || (entry.text[0] == 0));
 
             snprintf(out, size, "%s", alias ? entry.talker_alias : entry.text);
