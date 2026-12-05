@@ -48,8 +48,9 @@
 // ---- Cards (card.c): the true colour style (docs/ui-design.md) ----
 // The case's bezel may hide up to WIDGET_SAFE px on the left and right: nothing that must be seen nearer the edges
 #define WIDGET_SAFE        10
-#define CARD_RADIUS        10
-#define CARD_RADIUS_SLIM   8 // a slim card's (a frequency on one line)
+#define WIDGET_CORNER      3 // every corner cut: the cards, chips, tags, the mode box, the tiles, the notice
+#define CARD_RADIUS        WIDGET_CORNER
+#define CARD_RADIUS_SLIM   WIDGET_CORNER // a slim card's (a frequency on one line)
 #define CARD_EDGE          8 // the colour edge on a card's left (receive, transmit, the selected path)
 #define WIDGET_CHIP_HEIGHT 24
 

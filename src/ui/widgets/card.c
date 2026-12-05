@@ -40,7 +40,7 @@
 #include "text.h"
 
 #define CHIP_PADDING 9
-#define CHIP_RADIUS  3 // a small cut, as the cards'
+#define CHIP_RADIUS  WIDGET_CORNER
 #define CHIP_GAP     6
 #define CHIP_TINT    3 // of FB_ALPHA_OPAQUE: the chip's box, a tint of its colour
 
@@ -160,7 +160,7 @@ int32_t tile_draw(int32_t x, int32_t y, int32_t w, int32_t h, int32_t radius, ic
     return x + w;
 }
 
-#define MODE_BOX_RADIUS 3 // a small cut: the box is only 18 - 22 px high
+#define MODE_BOX_RADIUS WIDGET_CORNER
 #define MODE_BOX_PAD    8 // each side of the widest name
 
 int32_t mode_box_width(const font_t *font)
@@ -251,7 +251,7 @@ void separator_draw(int32_t x, int32_t y, int32_t w)
     paint_fill(x, y, w, 1, theme_colour(THEME_COLOUR_TEXT_DIM), SEPARATOR_ALPHA);
 }
 
-#define TAG_RADIUS 3 // a small cut: a tag is about 20 px high
+#define TAG_RADIUS WIDGET_CORNER
 #define TAG_PAD    6
 
 int32_t tag_width(icons_id_t icon, const char *text, const font_t *font)

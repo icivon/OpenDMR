@@ -134,10 +134,10 @@ segments.
 - **The colour edge (a receive green / transmit red bar on a card's left) only on frequency cards**: the VFO, channel,
   hotspot and satellite frequency cards, the channel details' frequency entry. The caller's card, the transmit
   screen's card, the dual watch's path cards and the DMR ID entry have none;
-- Card corners are cut (10 px large cards, 8 px slim ones), chips, tags and the mode box 3 px; only pills (radius half
-  the height) are round;
+- Every corner is a small 3 px cut (`WIDGET_CORNER`): cards, slim cards, chips, tags, the mode box, the icon tiles and
+  the notice; only pills (radius half the height) are round;
 - Notices (`ui_notify()`): a white box on every theme, centred, at least 180 px wide, 20 px each side of the text,
-  4 px corner cuts; the kind's round badge on top (done green, failed or transmit red, the rest blue, the icon white
+  small corner cuts; the kind's round badge on top (done green, failed or transmit red, the rest blue, the icon white
   in it), the dark text centred under it; a faint shadow on a light theme.
 
 ## 5. Screens

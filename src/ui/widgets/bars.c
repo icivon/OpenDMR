@@ -250,7 +250,7 @@ void bars_draw_keys(const char *left, const char *right)
 #define TITLE_X           (WIDGET_SAFE + 6) // as the list rows' text (list_view.c)
 #define TITLE_TILE_WIDTH  24
 #define TITLE_TILE_HEIGHT 22
-#define TITLE_TILE_RADIUS 6
+#define TITLE_TILE_RADIUS WIDGET_CORNER
 
 // The title bar: the title (after the icon of the menu item that opened the screen: ui_title_icon()), the position on
 // the right
