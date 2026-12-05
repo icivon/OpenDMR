@@ -227,6 +227,8 @@ void s_meter_set_signal(s_meter_data_t *data, int dbm);
 void s_meter_draw(int32_t y, const s_meter_data_t *data);
 // The bar alone, w x h at x, y, on what is under it (a card: the dual watch's paths)
 void s_meter_draw_bar(int32_t x, int32_t y, int32_t w, int32_t h, const s_meter_data_t *data);
+// The bar upright, lit from the bottom (the satellite pass: beside the satellite's look)
+void s_meter_draw_column(int32_t x, int32_t y, int32_t w, int32_t h, const s_meter_data_t *data);
 
 // ---- List: title bar, rows of an icon, a name and a value (menus, settings) ----
 #define LIST_VIEW_ROWS       7 // rows on the screen, the selected one in the middle (OpenGD77 menus)

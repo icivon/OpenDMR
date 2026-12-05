@@ -50,6 +50,7 @@
 #include <string.h>
 #include "util.h"
 #include "widgets.h"
+#include "frame_values.h"
 #include "draw.h"
 #include "fonts.h"
 #include "battery.h"
@@ -74,6 +75,10 @@
 #define POLAR_R        54
 #define TRACK_STEP_S   20
 #define LOOK_X         132
+#define SIGNAL_W       8   // the signal bar beside the look (azimuth, elevation, maximum), for the antenna (#348)
+#define SIGNAL_X       (FB_WIDTH - WIDGET_SAFE - SIGNAL_W)
+#define SIGNAL_Y       92
+#define SIGNAL_H       78
 #define FREQ_CARD_Y    200 // RX and TX on slim cards, as the channel screen's
 #define FREQ_CARD_H    24
 #define FREQ_CARD_GAP  4
@@ -619,6 +624,12 @@ static void draw_pass(void)
         snprintf(buffer, sizeof(buffer), "%d°", satellite_max_elevation(sat, p));
         draw_look_value(148, TEXT_MAXIMUM, buffer);
     }
+
+    // The downlink's signal beside them, the S meter's scale upright: the antenna turned to its best
+    s_meter_data_t meter = {0};
+
+    s_meter_set_signal(&meter, frame_signal_dbm());
+    s_meter_draw_column(SIGNAL_X, SIGNAL_Y, SIGNAL_W, SIGNAL_H, &meter);
 
     // The frequencies corrected for the Doppler shift on their cards
     const satellite_freq_t *nominal = satellite_freq(sat, freq_kind);

@@ -202,3 +202,17 @@ void paint_meter_bar(int32_t x, int32_t y, int32_t w, int32_t h, int32_t lit, in
         fb_blend_column(x + i, y, y + h, c, (i < lit) ? FB_ALPHA_OPAQUE : unlit_alpha);
     }
 }
+
+void paint_meter_column(int32_t x, int32_t y, int32_t w, int32_t h, int32_t lit, int32_t unlit_alpha, int32_t over_h,
+                        uint16_t over)
+{
+    int32_t y0 = MAX(y, fb_window_top());
+    int32_t y1 = MIN(y + h, fb_window_bottom());
+
+    for (int32_t row = y0; row < y1; row++) {
+        int32_t i = (y + h - 1) - row; // from the bottom
+        uint16_t c = (i < over_h) ? paint_meter_colour((i * 256) / MAX(1, over_h)) : over;
+
+        fb_blend_span(x, x + w, row, c, (i < lit) ? FB_ALPHA_OPAQUE : unlit_alpha);
+    }
+}
