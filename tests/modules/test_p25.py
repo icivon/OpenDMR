@@ -7,7 +7,8 @@ from testlib.cc import CProgram
 
 IMBE = tuple('p25/c/imbe/%s.c' % f for f in ('imbe_frame', 'imbe_parms', 'imbe_dec', 'imbe_enc', 'imbe_ana',
                                               'imbe_tables', 'imbe_ana_tables'))
-P25 = ('p25/c/p25/p25_fec.c', 'p25/c/p25/p25_frame.c')
+# every source of p25/c/p25, as p25/c/build.sh links them all (the submodule adds files: TSBK, trunking ...)
+P25 = tuple(sorted('p25/c/p25/' + p.name for p in (ROOT / 'p25' / 'c' / 'p25').glob('*.c')))
 FLAGS = ('-std=c11',  # as p25/c/build.sh
          '-Wno-unused-function')  # clang: p25/c/imbe/imbe_ana.c:85 and :95
 PROGRAMS = (
