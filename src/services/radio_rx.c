@@ -34,6 +34,7 @@
  * from RAM, from when the FM audio went through the baseband (audio switch low) and bus activity was heard in it.
  */
 
+#include <stdlib.h>
 #include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
@@ -72,10 +73,7 @@
 #define SQUELCH_HOLD_SSB_MS 500
 #define SIGNAL_SAMPLES     10
 #define SIGNAL_MOVE        2 // the shown signal follows the average when it moved this much
-#define SIGNAL_POST_MS     200 // the UI hears of a new reading at most this often (the average's steps, not one jump)
-#define SIGNAL_STALE_MS    1000 // no reading for this long: the meter goes to zero (the receiver off, the engine away)
-#define SIGNAL_RAW_NOISE   54 // the DM-36's standby RSSI reading (0x67, 0..255), from the side-by-side test
-#define SIGNAL_DBM_NOISE   (-125) // what it stands for: S0's edge, under it the meter shows nothing
+#define SIGNAL_REDRAW_MS   500 // receiving: a UI_DATA_SIGNAL at least this often, the signal moved or not (#344)
 #define RX_END_BEEP_MS     150 // the carrier end beep waits this long, a new carrier in it cancels both
 #define BEEP_RX_CARRIER    0x04 // settings.beep_options
 
@@ -570,6 +568,8 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
 
 // The shown signal: the average of the last readings, moved only by SIGNAL_MOVE or more (the stock firmware averages
 // too; the raw reading jumps a step or two all the time)
+static TickType_t signal_posted; // the last UI_DATA_SIGNAL of add_sample()
+
 static void RAM_CODE add_sample(uint8_t signal)
 {
     uint32_t sum = 0;
@@ -594,8 +594,10 @@ static void RAM_CODE add_sample(uint8_t signal)
     }
 
     int32_t average = (int32_t)(sum / SIGNAL_SAMPLES);
-    int32_t moved = average - signal_shown;
+    bool moved = abs(average - (int32_t)signal_shown) >= SIGNAL_MOVE;
+    TickType_t now = xTaskGetTickCount();
 
+<<<<<<< HEAD
     if ((moved >= SIGNAL_MOVE) || (moved <= -SIGNAL_MOVE)) {
 #if BOARD_VOLUME_POT
         signal_shown = (uint8_t)average;
@@ -616,6 +618,15 @@ static void RAM_CODE add_sample(uint8_t signal)
             }
         }
 #endif
+=======
+    if (moved) {
+        signal_shown = (uint8_t)average;
+    }
+    // the signal moved, or something heard on a steady one (a weak signal): the screens drawn, a call's timer moves
+    if (moved || (radio_is_receiving() && ((now - signal_posted) >= pdMS_TO_TICKS(SIGNAL_REDRAW_MS)))) {
+        post_signal();
+        signal_posted = now;
+>>>>>>> e6b9fdc (Dual watch: every mode's caller, PC for a private call; a call's timer moves on a weak signal (#344))
     }
 
 #if BOARD_VOLUME_POT
