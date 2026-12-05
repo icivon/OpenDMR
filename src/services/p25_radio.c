@@ -421,6 +421,15 @@ static void tsdu(const p25_frame *frame)
     }
 }
 
+// An LDU1 link control that says who calls whom: group voice (LCO 0x00) or unit to unit (0x03), in the standard
+// format (MFID 0x00 / 0x01). A trunked system's voice channel also sends others between them (0x02 group voice channel
+// update: channels and groups of other calls; makers' own with their MFID): read as a call, they gave the TG and the
+// caller as numbers jumping between calls (#345)
+static bool lc_is_call(const p25_lc *lc)
+{
+    return ((lc->lco == 0x00) || (lc->lco == 0x03)) && ((lc->mfid == 0x00) || (lc->mfid == 0x01));
+}
+
 static void unit(int duid)
 {
     const p25_frame *f = &rx.frame;
@@ -450,7 +459,7 @@ static void unit(int duid)
         last_ldu = xTaskGetTickCount();
         p25_radio_stats.ldus++;
         if (duid == P25_DUID_LDU1) {
-            if (f->lc.ok && !f->lc.protect) {
+            if (f->lc.ok && !f->lc.protect && lc_is_call(&f->lc)) {
                 call.lco = f->lc.lco;
                 call.tgid = f->lc.tgid;
                 call.src = f->lc.src;
