@@ -40,6 +40,7 @@
 #include "text.h"
 #include "last_heard.h"
 #include "last_heard_format.h"
+#include "dmr_ids.h"
 
 #define TA_PRIORITY_MIN 2 // settings.contact_display_priority from here: the talker alias first (TA_CC_DB, TA_DB_CC)
 
@@ -71,6 +72,10 @@ void last_heard_format_caller(const last_heard_entry_t *entry, char *out, size_t
 {
     if (last_heard_is_callsign(entry)) {
         snprintf(out, size, "%s", entry->text);
+        return;
+    }
+    if (!dmr_ids_lookup_for(last_heard_mode(entry))) { // NXDN, P25 with its lookup off (#126): the ID
+        snprintf(out, size, "ID:%lu", (unsigned long)entry->id);
         return;
     }
     bool unknown = (entry->text[0] == 0) || (strncmp(entry->text, "ID:", 3) == 0);

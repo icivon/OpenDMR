@@ -673,6 +673,10 @@ static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, ui
                 snprintf(who, size, "%s", text(TEXT_UNKNOWN)); // as the call panel (#324)
                 return true;
             }
+            if (!dmr_ids_lookup_for(CODEPLUG_MODE_P25)) { // its ID only (#126)
+                snprintf(who, size, "%lu", (unsigned long)p25.src);
+                return true;
+            }
             number = p25.src;
             break;
         case CODEPLUG_MODE_NXDN: // its own IDs: not looked up in the DMR ID list
