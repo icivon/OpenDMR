@@ -91,7 +91,8 @@ static bool fsm_on_dmr_channel(void)
 }
 
 // Someone on the channel: a beacon or a burst waits for it to be free. On the beacon's own frequency the noise only
-// (radio_aprs.c); on a DMR channel a call heard or followed by the engine; else the squelch
+// (radio_aprs.c); on a DMR channel a call heard or followed by the engine; else the squelch (held open: the noise,
+// rx_carrier_busy())
 static bool fsm_channel_busy(void)
 {
     if (aprs_tuned_away()) {
@@ -100,7 +101,7 @@ static bool fsm_channel_busy(void)
     if (rs.dmr_running) {
         return rs.audio_needs_amp || dmr_channel_busy();
     }
-    return rs.has_carrier || rs.speaker_open;
+    return rx_carrier_busy();
 }
 
 // How long a beacon or a burst waits for a free channel

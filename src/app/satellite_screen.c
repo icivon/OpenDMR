@@ -74,8 +74,6 @@
 #define POLAR_R        54
 #define TRACK_STEP_S   20
 #define LOOK_X         132
-#define IN_PASS_Y      62  // the "in pass" tag, over the azimuth
-#define IN_PASS_H      22
 #define FREQ_CARD_Y    200 // RX and TX on slim cards, as the channel screen's
 #define FREQ_CARD_H    24
 #define FREQ_CARD_GAP  4
@@ -584,13 +582,12 @@ static void draw_pass(void)
 
     draw_status("SAT", kind_name, in_pass);
 
-    // The header line: the name, the time left in the pass or the time to it; in the pass a tag over the azimuth
+    // The header line: the name, the time left in the pass or the time to it (in the pass no tag of its own: the time
+    // left says it, #348)
     if (pass) {
         if (in_pass) {
             format_duration(d, sizeof(d), (int32_t)(pass->los - now));
             snprintf(buffer, sizeof(buffer), "%s %s", text(TEXT_UI_TIME_LEFT), d);
-            (void)tag_draw(LOOK_X, IN_PASS_Y, IN_PASS_H, ICONS_COUNT, text(TEXT_UI_IN_PASS), &font_roboto17,
-                           THEME_COLOUR_RX);
         } else {
             format_duration(d, sizeof(d), (int32_t)(pass->aos - now));
             snprintf(buffer, sizeof(buffer), "%s %s", text(TEXT_UI_TIME_TO), d);

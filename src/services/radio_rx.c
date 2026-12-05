@@ -127,16 +127,25 @@ int radio_band_of(uint32_t frequency)
     return (frequency >= UHF_FROM) ? 2 : ((frequency >= B220_FROM) ? 1 : 0);
 }
 
-// The noise level the squelch opens under (trxCheckAnalogSquelch()); level 1 (0 %): open whatever the noise, as on
-// most radios (the noise reading is 8 bits, so it never reaches the level and the hysteresis over it)
-static int squelch_level(void)
+// The noise level a squelch setting opens under (trxCheckAnalogSquelch()); level 1 (0 %): open whatever the noise, as
+// on most radios (the noise reading is 8 bits, so it never reaches the level and the hysteresis over it)
+static int noise_level(int sql)
 {
-    int level = (rs.channel.sql != 0) ? rs.channel.sql : settings.squelch_defaults[radio_band_of(rs.channel.rx_freq)];
-
-    if (level <= 1) {
+    if (sql <= 1) {
         return SQUELCH_OPEN;
     }
-    return SQUELCH_MAX - ((level - 1) * SQUELCH_STEP);
+    return SQUELCH_MAX - ((sql - 1) * SQUELCH_STEP);
+}
+
+static int band_default_sql(void)
+{
+    return settings.squelch_defaults[radio_band_of(rs.channel.rx_freq)];
+}
+
+// The channel's (its 0: the band's default)
+static int squelch_level(void)
+{
+    return noise_level((rs.channel.sql != 0) ? rs.channel.sql : band_default_sql());
 }
 
 // A carrier by the noise against the squelch level, without the squelch's side effects (the speaker, the LED, the
@@ -787,6 +796,26 @@ void dmr_signal(void)
 static bool monitored(void)
 {
     return rs.monitor && (rs.channel.rx_freq == rs.monitor_freq) && (rs.channel.mode == rs.monitor_mode);
+}
+
+// Someone on the channel, for the listen before a beacon or a data burst (radio.c): the squelch. An FM squelch held
+// open (level 1, the monitor) is open whatever the noise and tells nothing: then the noise against the band's default
+// level, which says busy only for a carrier (an open squelch on a satellite's downlink sent nothing, #348)
+bool rx_carrier_busy(void)
+{
+    if (!is_fm() || (!monitored() && (squelch_level() < SQUELCH_OPEN))) {
+        return rs.has_carrier || rs.speaker_open;
+    }
+
+    int level = noise_level(band_default_sql());
+    uint8_t signal;
+    uint8_t noise;
+
+    if (level >= SQUELCH_OPEN) {
+        return false; // the default open as well: nothing to tell a carrier by
+    }
+    trx_read_signal(&signal, &noise);
+    return noise < level;
 }
 
 void squelch_check(void)
