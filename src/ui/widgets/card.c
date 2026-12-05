@@ -189,14 +189,35 @@ int32_t mode_box_width(const font_t *font)
     return width + (2 * MODE_BOX_PAD);
 }
 
+// How far in a row of the box's small cut corners starts (MODE_BOX_RADIUS 3: 2, 1, 0 from its top or its foot)
+static int32_t corner_inset(int32_t row, int32_t h)
+{
+    int32_t from_edge = (row < (h / 2)) ? row : (h - 1 - row);
+
+    return (from_edge < MODE_BOX_RADIUS) ? ((MODE_BOX_RADIUS - 1) - from_edge) : 0;
+}
+
+// Raised, as the bottom bar it sits on: the accent lighter at the top to darker at the foot, its top row lit, a
+// shadow row under it
 int32_t mode_box_draw(int32_t x, int32_t y, int32_t h, const char *mode, const font_t *font)
 {
     int32_t w = mode_box_width(font);
+    uint16_t accent = theme_colour(THEME_COLOUR_ACCENT);
+    uint16_t white = paint_rgb(0xFFFFFF);
+    uint16_t black = paint_rgb(0x000000);
+    uint16_t top = paint_mix(accent, white, 56);
+    uint16_t foot = paint_mix(accent, black, 56);
 
-    if (!fb_window_rows(y, y + h)) {
+    if (!fb_window_rows(y, y + h + 1)) {
         return x + w;
     }
-    paint_round_rect(x, y, w, h, MODE_BOX_RADIUS, theme_colour(THEME_COLOUR_ACCENT), FB_ALPHA_OPAQUE);
+    for (int32_t row = 0; row < h; row++) {
+        int32_t in = corner_inset(row, h);
+
+        fb_blend_span(x + in, x + w - in, y + row, paint_mix(top, foot, (row * 256) / h), FB_ALPHA_OPAQUE);
+    }
+    fb_blend_span(x + MODE_BOX_RADIUS - 1, x + w - MODE_BOX_RADIUS + 1, y, white, 5);
+    fb_blend_span(x + MODE_BOX_RADIUS, x + w - MODE_BOX_RADIUS, y + h, black, 5);
     font_draw_text(x + (w / 2), y + ((h - font->line_height) / 2), mode, font, FONT_ALIGN_CENTER,
                    theme_colour(THEME_COLOUR_ON_ACCENT));
     return x + w;

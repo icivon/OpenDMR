@@ -68,7 +68,7 @@ Sizes are real screen pixels (240x320), and so are the screenshots.
 | `WARNING` | Warning: low battery, scan, timeout near | #FFC145 | #8A5600 |
 | `WHITE` | Text on the receive, transmit and warning colours | #FFFFFF | #FFFFFF |
 | `ON_ACCENT` | Text on the accent | #04111C | #FFFFFF |
-| `PANEL` | The band: status bar, list title, bottom bar | #0E2A44 | #0B3D91 |
+| `PANEL` | The band: status bar, list title | #0E2A44 | #0B3D91 |
 | `PANEL_TEXT` | Text on the band | #F4FAFF | #FFFFFF |
 | `PANEL_LABEL` | Labels on the band | #C2DEF2 | #D4E2F8 |
 
@@ -117,12 +117,14 @@ y=0   ┌───────────────────────�
       │                              │ all green when receiving; all red when transmitting, the TX icon for the bars
       │ main area, 12 px margins        │ the separators in the main area stay
       │                              │
-      │ bottom bar (band)               │ mode chip · power · bandwidth/CC, or key labels
+      │ bottom bar (raised, card colour)│ mode chip · power · bandwidth/CC, or key labels
 y=320 └──────────────────────────────┘
 ```
 
-The status bar, list titles and bottom bar are the theme's band, set apart from the main area by colour, with no
-lines. The status bar and list titles are 32 rows in every state (green or red fill no taller); transmitting, only
+The status bar and list titles are the theme's band, set apart from the main area by colour, with no lines. The
+bottom bar is raised: the card colour, lighter at the top to darker at the foot, its top row lit, a soft shadow over
+the 4 rows above it, its text in the text colours; the mode box on it is raised too (the accent lighter at the top
+to darker at the foot, its top row lit, a shadow row under it). The status bar and list titles are 32 rows in every state (green or red fill no taller); transmitting, only
 the signal bars change to the transmit icon, nothing else moves. List screens (menus, settings) have a title and position (`4/9`) at the top instead of the signal status bar.
 The main screens (channel, VFO, DMR receive, dual watch) all have the same compact S meter: one line, S value and
 segments.
