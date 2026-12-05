@@ -45,6 +45,7 @@ static const int16_t row_heights[ROWS] = {24, 48, 30, 30, 32, 44};
 #define FREQ_IN_X         (WIDGET_SAFE + CARD_EDGE + 8) // text on a card after its colour edge
 #define FREQ_TALL_EXTRA   22 // RX and TX taller by this each (no last heard callers): their rows 52, the cards 48
 #define FREQ_TALL_LABEL_X 26 // the frequency after "RX" / "TX", as on a slim card
+#define UNIT_RIGHT        (FB_WIDTH - WIDGET_SAFE - 8) // "MHz" ends here
 #define RECENT_ROW_HEIGHT 22
 #define RECENT_DOT_Q      12 // the dot before a caller: 3 px radius in quarter pixels
 
@@ -61,16 +62,17 @@ static void draw_frequency(int32_t y, const char *frequency, bool tx)
     card_draw(y, y + FREQ_CARD_H, CARD_RADIUS_SLIM, true, theme_colour(colour));
     draw_text(FREQ_IN_X, y + ((FREQ_CARD_H - font_roboto12_bold.line_height) / 2), text(tx ? TEXT_UI_TX : TEXT_UI_RX),
               &font_roboto12_bold, FONT_ALIGN_LEFT, colour);
-    draw_text(FREQ_IN_X + 26, text_y, frequency, font, FONT_ALIGN_LEFT,
+    draw_text(FREQ_IN_X + FREQ_TALL_LABEL_X, text_y, frequency, font, FONT_ALIGN_LEFT,
               (tx ? THEME_COLOUR_TEXT_LABEL : THEME_COLOUR_TEXT));
     if (frequency[0] != '-') {
-        draw_text(FB_WIDTH - WIDGET_SAFE - 8, y + ((FREQ_CARD_H - font_roboto12.line_height) / 2), "MHz",
-                  &font_roboto12, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_DIM);
+        draw_text(UNIT_RIGHT, y + ((FREQ_CARD_H - FREQ_UNIT_FONT->line_height) / 2), "MHz", FREQ_UNIT_FONT,
+                  FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_DIM);
     }
 }
 
-// A taller card (no last heard callers), RX and TX the same: the label, the frequency in the channel's style
-// (freq_text.h: its last two digits small) and "MHz" on one line, centred on the card; "--" (receive only) as on a slim card
+// A taller card (no last heard callers), RX and TX the same: the label and the frequency in the channel's style
+// (freq_text.h: its last two digits small) on one line, centred on the card, "MHz" in its top right corner (as the VFO
+// screen's: on the line it reached the digits); "--" (receive only) as on a slim card
 static void draw_frequency_tall(int32_t y, int32_t h, const char *frequency, bool tx)
 {
     const freq_style_t *style = &FREQ_STYLE_CHANNEL;
@@ -91,8 +93,7 @@ static void draw_frequency_tall(int32_t y, int32_t h, const char *frequency, boo
     }
     (void)freq_text_draw(FREQ_IN_X + FREQ_TALL_LABEL_X, baseline - style->large->ascent, frequency, style,
                          (tx ? THEME_COLOUR_TEXT_LABEL : THEME_COLOUR_TEXT));
-    draw_text(FB_WIDTH - WIDGET_SAFE - 8, baseline - font_roboto12.ascent, "MHz", &font_roboto12, FONT_ALIGN_RIGHT,
-              THEME_COLOUR_TEXT_DIM);
+    draw_text(UNIT_RIGHT, y + 3, "MHz", FREQ_UNIT_FONT, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_DIM);
 }
 
 void channel_panel_draw(const channel_panel_data_t *data)

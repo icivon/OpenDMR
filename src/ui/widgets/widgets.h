@@ -302,6 +302,7 @@ typedef struct {
 extern const freq_style_t FREQ_STYLE_VFO;     // "433.50000": "433.500" large, "00" small
 extern const freq_style_t FREQ_STYLE_CHANNEL; // "462.66250": "462.662" (30 px), "50" small (the channel screen)
 extern const freq_style_t FREQ_STYLE_DUAL_WATCH; // all 17 px: RX and TX on one line of a path's card
+#define FREQ_UNIT_FONT (&font_roboto14) // the "MHz" on the frequency cards (12 px was hard to read)
 // The width of text's first at characters (where the character at starts)
 int32_t freq_text_width(const freq_style_t *style, const char *text, size_t at);
 // From x, y the large font's line top (the small on its baseline); returns the x after it
