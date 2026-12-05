@@ -729,7 +729,7 @@ static void draw_panel(int i, int tx)
     static const font_t *const name_fonts[] = {&font_roboto32_bold, &font_roboto24_bold};
     layout_row_t rows[ROWS];
 
-    if (!fb_strip_hits(top, top + CARD_H)) {
+    if (!fb_window_rows(top, top + CARD_H)) {
         return;
     }
     for (int r = 0; r < ROWS; r++) {
@@ -891,8 +891,8 @@ static void draw(void)
 
     status.state = frame_receiving() ? BARS_RECEIVING : BARS_IDLE;
     bars_draw_status(&status);
-    draw_panel(0, tx_path(systime_get_ms()));
-    draw_panel(1, tx_path(systime_get_ms()));
+    draw_panel(0, tx_path(ui_frame_ms()));
+    draw_panel(1, tx_path(ui_frame_ms()));
     if (typing) {
         bars_draw_keys(text(TEXT_UI_OK), text(TEXT_UI_DELETE)); // as on the home screens
     } else {

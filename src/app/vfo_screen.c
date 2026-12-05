@@ -1024,7 +1024,7 @@ static void draw_frequency(int32_t card_y, bool is_tx, uint32_t frequency, unsig
     int32_t y = card_y + FREQ_BASELINE - style->large->ascent; // the large digits' line top
     char buffer[16];
 
-    if (!fb_strip_hits(card_y, card_y + FREQ_CARD_H + STEP_MARK_ROWS + 4)) { // the step marks may reach under it
+    if (!fb_window_rows(card_y, card_y + FREQ_CARD_H + STEP_MARK_ROWS + 4)) { // the step marks may reach under it
         return;
     }
     // the edge and the RX / TX label in that colour

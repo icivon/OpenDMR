@@ -182,7 +182,7 @@ static void draw(void)
 {
     int32_t selected = *ui_state();
     int count = last_heard_count();
-    uint32_t now = systime_get_ms();
+    uint32_t now = ui_frame_ms();
     char position[24];
 
     snprintf(position, sizeof(position), "%d/%d", (int)(selected + 1), count);

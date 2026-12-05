@@ -111,7 +111,7 @@ int32_t chip_draw_icon(int32_t x, int32_t y, icons_id_t icon, const char *text, 
     int32_t icon_w = icon_width(icon);
     int32_t w = chip_width(icon, text, font);
 
-    if (!fb_strip_hits(y, y + WIDGET_CHIP_HEIGHT)) {
+    if (!fb_window_rows(y, y + WIDGET_CHIP_HEIGHT)) {
         return x + w + CHIP_GAP;
     }
     paint_round_rect(x, y, w, WIDGET_CHIP_HEIGHT, CHIP_RADIUS, theme_colour(colour), CHIP_TINT);
@@ -193,7 +193,7 @@ int32_t mode_box_draw(int32_t x, int32_t y, int32_t h, const char *mode, const f
 {
     int32_t w = mode_box_width(font);
 
-    if (!fb_strip_hits(y, y + h)) {
+    if (!fb_window_rows(y, y + h)) {
         return x + w;
     }
     paint_round_rect(x, y, w, h, MODE_BOX_RADIUS, theme_colour(THEME_COLOUR_ACCENT), FB_ALPHA_OPAQUE);
@@ -266,7 +266,7 @@ int32_t tag_draw(int32_t x, int32_t y, int32_t h, icons_id_t icon, const char *t
     int32_t w = tag_width(icon, text, font);
     int32_t cx = x + TAG_PAD;
 
-    if (!fb_strip_hits(y, y + h)) {
+    if (!fb_window_rows(y, y + h)) {
         return x + w;
     }
     paint_round_rect(x, y, w, h, TAG_RADIUS, theme_colour(fill), FB_ALPHA_OPAQUE);
@@ -283,7 +283,7 @@ void header_line_draw(int32_t y, const char *left, const char *right)
 {
     int32_t right_x = FB_WIDTH - WIDGET_SAFE;
 
-    if (!fb_strip_hits(y - 4, y + font_roboto17_bold.line_height + 4)) {
+    if (!fb_window_rows(y - 4, y + font_roboto17_bold.line_height + 4)) {
         return;
     }
     if (right && right[0]) {

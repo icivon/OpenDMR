@@ -1033,7 +1033,7 @@ static void draw(void)
     char cc_text[16];
     char detail[24];
     char squelch[24];
-    uint32_t now = systime_get_ms();
+    uint32_t now = ui_frame_ms();
     dmr_call_t call;
     p25_call_t p25;
     nxdn_call_t nxdn;

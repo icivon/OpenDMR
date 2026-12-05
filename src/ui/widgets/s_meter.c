@@ -71,7 +71,7 @@ void s_meter_draw(int32_t y, const s_meter_data_t *data)
     const int32_t bar_y = y + (data->compact ? 8 : 30); // compact: on the reading's caps
     char reading[12];
 
-    if (!fb_strip_hits(y, y + (data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT))) {
+    if (!fb_window_rows(y, y + (data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT))) {
         return;
     }
     draw_fill_rect(0, y, FB_WIDTH, (data->compact ? S_METER_COMPACT_HEIGHT : S_METER_HEIGHT), THEME_COLOUR_BACKGROUND);

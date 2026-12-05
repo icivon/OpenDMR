@@ -55,7 +55,7 @@ static void draw_frequency(int32_t y, const char *frequency, bool tx)
     theme_colour_t colour = (tx ? THEME_COLOUR_TX : THEME_COLOUR_RX);
     int32_t text_y = y + ((FREQ_CARD_H - font->line_height) / 2);
 
-    if (!fb_strip_hits(y, y + FREQ_CARD_H)) {
+    if (!fb_window_rows(y, y + FREQ_CARD_H)) {
         return;
     }
     card_draw(y, y + FREQ_CARD_H, CARD_RADIUS_SLIM, true, theme_colour(colour));
@@ -78,7 +78,7 @@ static void draw_frequency_tall(int32_t y, int32_t h, const char *frequency, boo
     // the digits' ink centred (Saira's digits: 0.6 of its ascent high): the baseline under the middle by half of it
     int32_t baseline = y + (h / 2) + ((style->large->ascent * 3) / 10);
 
-    if (!fb_strip_hits(y, y + h)) {
+    if (!fb_window_rows(y, y + h)) {
         return;
     }
     card_draw(y, y + h, CARD_RADIUS, true, theme_colour(colour));
@@ -181,7 +181,7 @@ void channel_panel_draw(const channel_panel_data_t *data)
         int32_t detail_width;
         int32_t name_width;
 
-        if (!name || !fb_strip_hits(y - 2, y + RECENT_ROW_HEIGHT)) {
+        if (!name || !fb_window_rows(y - 2, y + RECENT_ROW_HEIGHT)) {
             continue;
         }
         draw_fill_circle(WIDGET_SAFE + 4, y + (font_roboto17.line_height / 2), RECENT_DOT_Q,

@@ -89,7 +89,7 @@ static void draw_frequencies(int32_t card_bottom)
     const int32_t baseline = top + font_roboto17.ascent;
     char shown[16];
 
-    if (!fb_strip_hits(card_bottom - FOOT_LINE - 2, card_bottom) || !radio_get_channel(&channel) ||
+    if (!fb_window_rows(card_bottom - FOOT_LINE - 2, card_bottom) || !radio_get_channel(&channel) ||
         (!vfo_screen_is_home() && extra_option(EXTRA_OPTION_HIDE_FREQUENCY))) {
         return;
     }
@@ -300,7 +300,7 @@ static void draw(const dmr_call_t *call, const char *mode, const char *status_it
     // icon, the distance and direction, or the coordinates), the country before it
     int32_t country_width = in_width;
 
-    if (call->has_location && fb_strip_hits(DETAIL_Y[DETAIL_COUNTRY] - 4, DETAIL_Y[DETAIL_COUNTRY] + 28)) {
+    if (call->has_location && fb_window_rows(DETAIL_Y[DETAIL_COUNTRY] - 4, DETAIL_Y[DETAIL_COUNTRY] + 28)) {
         const font_t *font = DETAIL_FONTS[DETAIL_COUNTRY];
         int32_t right = IN_X + in_width;
 

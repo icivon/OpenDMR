@@ -256,15 +256,20 @@ Dual watch, add to dual watch, channel ↔ VFO, filters, DMR filter; in the VFO 
 
 - **Event driven** (`src/ui/ui.c`): the UI task waits on an event queue (keys, knob, data changes, timers); nothing
   runs when nothing happens. Screens sit on a stack (`ui_push()` / `ui_pop()` / `ui_home()`).
-- **Screens describe what the screen is now**: each redraw draws the whole screen; `drivers/framebuffer.c` sends only
-  the rectangles that changed, as every LCD transfer is heard as a tick in the FM audio. A whole screen in RGB565
-  (150 KB) doesn't fit in RAM, so it is drawn in 5 strips of 64 rows: `draw()` is called once per strip, the drawing
-  functions write only the rows of that strip, and each strip is sent when drawn. So `draw()` only draws, it never
-  changes state, and the live values it shows (signal, calls) are read once per frame (`app/frame_values.c`), else
-  the strips could disagree. As `draw()` runs 5 times a frame, what is not in the strip is skipped whole, formatting
-  and text widths included: the shared controls (bars, chips, tags, mode box, header line, S meter, `layout_text()`)
-  check it themselves, screens use `layout_row_drawn()` per row and `fb_strip_hits()` per block; data from the SPI
-  flash (the recent callers' names) is read once per frame (`ui_frame()`).
+- **Screens describe what the screen is now**: each redraw draws the whole screen, and `drivers/framebuffer.c` finds
+  what changed by itself: the frame is first drawn with nothing written, each drawing call only going into a hash of
+  each 32 x 8 pixel tile it touches (characters by their code, Han glyphs not read from the SPI flash). The tiles
+  whose hash differs from the last frame's are drawn again, in windows around them, and only they are sent. A whole
+  screen in RGB565 (150 KB) doesn't fit in RAM: a window holds at most 64 full rows (30 KB), taller when narrower.
+  Drawing and sending the whole screen each second put a pulse on the FM transmission (the transmit timer: about 8 dB
+  over the noise at the receiver, 2026-12-05); the timer's tiles alone are not measurable, as in v0.11.0. Han glyphs
+  drawn again come from a small cache (`font_cjk.c`): a read of the SPI flash while transmitting is heard too.
+  So `draw()` only draws, it never changes state, and the live values it shows (signal, calls) are read once per
+  frame (`app/frame_values.c`), else the windows could disagree. As `draw()` runs once to hash and once per window,
+  what is not in the window is skipped whole, formatting and text widths included: the shared controls (bars, chips,
+  tags, mode box, header line, S meter, `layout_text()`) check it themselves, screens use `layout_row_drawn()` per row
+  and `fb_window_rows()` per block; data from the SPI flash (the recent callers' names) is read once per frame
+  (`ui_frame()`).
 - **Data events are merged**: one `UI_EVENT_DATA` in the queue at a time, its `what` bits added up, so a stream of
   signal changes never fills the queue and loses keys; keys and the knob redraw at once, anything else at most every
   50 ms (`UI_FRAME_MIN_MS`); the screen's timer and the queue are taken in turns.

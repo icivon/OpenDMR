@@ -634,7 +634,7 @@ static void draw_pass(void)
         snprintf(buffer, sizeof(buffer), "%d.%d Hz", nominal->tx_ctcss / 10, nominal->tx_ctcss % 10);
         cx = chip_draw_icon(cx, CHIPS_Y, ICONS_TONE, buffer, &font_roboto17, THEME_COLOUR_ACCENT, true);
     }
-    if ((int32_t)(sql_shown_until - systime_get_ms()) > 0) {
+    if ((int32_t)(sql_shown_until - ui_frame_ms()) > 0) {
         snprintf(buffer, sizeof(buffer), "%d%%", (sql - SQL_MIN) * 5);
         (void)chip_draw_icon(cx, CHIPS_Y, ICONS_SQUELCH, buffer, &font_roboto17, THEME_COLOUR_ACCENT, true);
     }
