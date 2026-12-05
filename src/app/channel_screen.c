@@ -908,16 +908,15 @@ static bool signal_open;
 // blinked with the squelch (2026-11-28). The status bar takes its battery and time itself, so redrawing it here is safe
 static void draw_signal(void)
 {
-    status_bar_data_t status = {0};
+    bars_status_t status = {0};
     s_meter_data_t meter = {0};
 
     meter.active = true;
     meter.open = radio_is_receiving();
     s_meter_set_signal(&meter, radio_signal_dbm());
     meter.compact = true;
-    status.state = meter.open ? STATUS_BAR_RECEIVING : STATUS_BAR_IDLE;
-    status.signal_bars = s_meter_bars(&meter);
-    status_bar_draw(&status);
+    status.state = meter.open ? BARS_RECEIVING : BARS_IDLE;
+    bars_draw_status(&status);
     s_meter_draw(S_METER_Y, &meter);
 }
 #endif
@@ -1261,7 +1260,7 @@ static void draw(void)
     channel_panel_draw(&panel);
     meter.compact = true; // as on the VFO screen and the caller panel
     s_meter_draw(S_METER_Y, &meter);
-    bottom_bar_draw(&bottom);
+    bars_draw_mode(&bottom);
 #if BOARD_VOLUME_POT
     signal_open = meter.open; // the state this screen shows now
 #endif

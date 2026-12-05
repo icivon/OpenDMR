@@ -43,7 +43,16 @@
 #define ADDRESS_RANDOM 0x11
 #define HALF_BIT_US    5
 
+// The stock firmware drives SDA high while writing (DDR=1, output high) and only releases it (DDR=0, input) to read
+// the ACK and the read data. Driving it high instead of releasing keeps the write high bits off a missing pull-up:
+// releasing on a board without an SDA pull-up left the line low and the chip never answered (fm-broadcast silent).
 static void sda_high(void)
+{
+    gpio_output(PIN_SDIO, true);
+}
+
+// Release SDA for reading (the ACK, the read data): the pin becomes an input, the slave drives the line.
+static void sda_release(void)
 {
     gpio_input(PIN_SDIO);
 }
@@ -96,7 +105,7 @@ static bool i2c_write_byte(uint8_t byte)
         scl_set(false);
     }
 
-    sda_high();
+    sda_release();
     scl_set(true);
     ack = !sda_read();
     scl_set(false);
@@ -107,7 +116,7 @@ static uint8_t i2c_read_byte(bool ack)
 {
     uint8_t byte = 0;
 
-    sda_high();
+    sda_release();
     for (int i = 0; i < 8; i++) {
         scl_set(true);
         byte = (uint8_t)((byte << 1) | (sda_read() ? 1 : 0));

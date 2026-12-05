@@ -322,12 +322,12 @@ static void field_draw(void)
 {
     list_view_row_t row = {.icon = ICONS_COUNT, .selected = true};
 
-    list_view_draw_title(field_title, NULL);
+    bars_draw_title(field_title, NULL);
     row.name = text((field_mode == FIELD_DIGITS) ? BT_TEXT_PIN : BT_TEXT_NAME);
     row.value = field_edit;
     row.cursor = (int16_t)(strlen(field_edit) + 1);
     list_view_draw_row(0, &row);
-    bottom_bar_draw_soft_keys(text(TEXT_UI_SAVE), text(TEXT_UI_BACK));
+    bars_draw_keys(text(TEXT_UI_SAVE), text(TEXT_UI_BACK));
 }
 
 static void name_enter(void *arg)      { (void)arg; field_enter(config.name, FIELD_ALNUM, 15, text(BT_TEXT_NAME), bluetooth_set_name); }
