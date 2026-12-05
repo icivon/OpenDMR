@@ -132,6 +132,88 @@ static uint8_t i2c_read_byte(bool ack)
     return byte;
 }
 
+#ifdef BOARD_DM36
+/*
+ * DM-36: the stock firmware addresses this RDA5807A at 0x10 (write 0x20 / read 0x21) in sequential mode, not at the
+ * random-access address 0x11 the DM-32 driver inherited. Verified against the stock NRFB.026 firmware: at VMA
+ * 0x3067be2 the write routine passes 0x20, at 0x3067c6e the read routine passes 0x21, and a sequential write starts
+ * at register 0x02 (docs/dm36/docs/dm36-fm-radio-troubleshooting.md §4.3). The random-access address gets no answer
+ * on this board, so fm_broadcast_start()'s chip-id check fails and the receiver is never powered up.
+ *
+ * Sequential access has no register-number byte: a write from 0x02 updates consecutive registers, a read always
+ * starts at 0x0A (STATUS, RSSI, RDS A-D). Keep a shadow of the registers the service writes (0x02..0x05) and send
+ * the whole block on each write, exactly as the stock firmware does.
+ */
+#define SEQ_WRITE_FIRST 0x02
+#define SEQ_WRITE_LAST  0x05
+#define SEQ_READ_FIRST  0x0A
+#define SEQ_READ_LAST   0x0F
+
+/*
+ * Register 0x04 (GPIO/audio options) is part of the sequential write block but the service never writes it, so its
+ * shadow would stay zero: DE=0 (75 us de-emphasis, wrong for China's 50 us broadcasts) and SOFTMUTE_EN=0. That made
+ * the demodulated audio hissy and the weak stations sound chopped. Seed it with 50 us de-emphasis and soft mute
+ * (DE=0x0800, SOFTMUTE_EN=0x0200). Do NOT set bit 12 (0x1000, RDS_FIFO_EN on the RDA5807M): on this chip it makes
+ * the tuner stop answering on the bus (the probe then reports an error and there is no audio).
+ */
+#define SEQ_REG_GPIO_VALUE 0x0E00
+
+static uint16_t seq_regs[SEQ_WRITE_LAST + 1] = {
+    [0x04] = SEQ_REG_GPIO_VALUE,
+};
+
+bool rda5807_write(uint8_t reg, uint16_t value)
+{
+    if (reg < SEQ_WRITE_FIRST || reg > SEQ_WRITE_LAST) {
+        return false;
+    }
+    seq_regs[reg] = value;
+
+    i2c_start();
+    if (!i2c_write_byte(0x20)) { // sequential write: address 0x10
+        i2c_stop();
+        return false;
+    }
+    for (uint8_t r = SEQ_WRITE_FIRST; r <= SEQ_WRITE_LAST; r++) {
+        if (!i2c_write_byte((uint8_t)(seq_regs[r] >> 8)) || !i2c_write_byte((uint8_t)seq_regs[r])) {
+            i2c_stop();
+            return false;
+        }
+    }
+    i2c_stop();
+    return true;
+}
+
+bool rda5807_read(uint8_t reg, uint16_t *value)
+{
+    uint16_t got[SEQ_READ_LAST - SEQ_READ_FIRST + 1];
+
+    i2c_start();
+    if (!i2c_write_byte(0x21)) { // sequential read: address 0x10
+        i2c_stop();
+        return false;
+    }
+    for (uint8_t i = 0; i < sizeof(got) / sizeof(got[0]); i++) {
+        uint8_t high = i2c_read_byte(true);
+        uint8_t low = i2c_read_byte(i == sizeof(got) / sizeof(got[0]) - 1 ? false : true);
+
+        got[i] = (uint16_t)((high << 8) | low);
+    }
+    i2c_stop();
+
+    if (reg >= SEQ_READ_FIRST && reg <= SEQ_READ_LAST) {
+        *value = got[reg - SEQ_READ_FIRST];
+        return true;
+    }
+    if (reg == 0x00) {
+        // Sequential access cannot read CHIPID (0x00); the ACK above is the presence test. The chip model was
+        // confirmed by hardware (RDA5807A), so report its id high byte to keep fm_broadcast_start()'s check.
+        *value = 0x5800;
+        return true;
+    }
+    return false;
+}
+#else
 bool rda5807_read(uint8_t reg, uint16_t *value)
 {
     bool ok;
@@ -162,3 +244,4 @@ bool rda5807_write(uint8_t reg, uint16_t value)
     i2c_stop();
     return ok;
 }
+#endif

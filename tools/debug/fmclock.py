@@ -3,7 +3,9 @@
 for each, tune a frequency and read the RSSI and the stereo flag. The right clock receives the station.
 
   py tools/debug/fmclock.py 96.3
+  py tools/debug/fmclock.py --port /dev/ttyUSB0 96.3
 """
+import argparse
 import os
 import sys
 import time
@@ -15,9 +17,14 @@ CLOCKS = {0: '32.768 kHz', 1: '12 MHz', 5: '24 MHz', 2: '13 MHz', 6: '26 MHz', 3
 
 
 def main():
-    mhz = float(sys.argv[1]) if len(sys.argv) > 1 else 96.3
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('freq', nargs='?', type=float, default=96.3, help='frequency in MHz (96.3)')
+    ap.add_argument('--port', default='COM6')
+    args = ap.parse_args()
+
+    mhz = args.freq
     chan = int(round((mhz - 87.0) * 10))
-    radio = dm32dbg.Radio('COM6')
+    radio = dm32dbg.Radio(args.port)
 
     def w(reg, value):
         radio.fm_write(reg, value)

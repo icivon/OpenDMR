@@ -61,7 +61,7 @@
 #define CTRL_NEW_METHOD 0x0004
 #define CTRL_SOFT_RESET 0x0002
 #define CTRL_ENABLE     0x0001
-#define CTRL_ON         (CTRL_DHIZ | CTRL_RDS_EN | CTRL_NEW_METHOD | CTRL_ENABLE) // 32.768 kHz clock: CLK_MODE 000
+#define CTRL_ON         (CTRL_DHIZ | CTRL_RDS_EN | CTRL_NEW_METHOD | CTRL_ENABLE) // 32.768 kHz clock: CLK_MODE 000; NEW_METHOD is required on this chip (removing it loses the voice, only noise)
 
 // REG_CHANNEL: channel in bits 15 - 6, TUNE; band 87 - 108 MHz (00), 100 kHz spacing (00)
 #define CHANNEL_SHIFT 6
