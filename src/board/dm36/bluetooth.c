@@ -757,11 +757,6 @@ static void bt_task(void *arg)
     // scan menu had nothing set up). Until the first real line arrives, re-run the handshake every 3 s.
     TickType_t next_try = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
 
-    // The module sends READY once, right after its own boot, which usually precedes uart2_init(). Missing that
-    // line used to leave the module unconfigured forever (no LENAME/HFDISCOVER: invisible to phones, and the
-    // scan menu had nothing set up). Until the first real line arrives, re-run the handshake every 3 s.
-    TickType_t next_try = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
-
     for (;;) {
         uint8_t c;
 

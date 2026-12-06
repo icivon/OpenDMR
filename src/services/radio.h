@@ -135,11 +135,6 @@ void radio_signal_sample(void);
 void radio_monitor(const codeplug_channel_t *channel);
 bool radio_monitoring(void);
 bool radio_monitoring_channel(const codeplug_channel_t *channel); // on, for this channel's frequency and mode
-#if BOARD_VOLUME_POT
-// An idle digital channel (no engine running): one reading for the meter and the S meter's average, so the reading
-// does not stay at the level of the last call (the DM-36, 2026-11-28)
-void radio_signal_sample(void);
-#endif
 
 /* Scanning (scan.c, the dual watch) */
 

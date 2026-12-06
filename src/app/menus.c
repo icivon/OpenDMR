@@ -237,24 +237,6 @@ static const ui_custom_t caller_place = {
     .is_bool = true,
 };
 
-// P25 callers looked up in the DMR IDs and contacts, or shown by their ID (extra_options.h, #126)
-static void p25_lookup_format(char *buffer, size_t size)
-{
-    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_NO_P25_ID_LOOKUP) ? TEXT_OFF : TEXT_ON));
-}
-
-static void p25_lookup_change(int direction, uint8_t modifiers)
-{
-    (void)modifiers;
-    extra_option_set(EXTRA_OPTION_NO_P25_ID_LOOKUP, direction < 0);
-}
-
-static const ui_custom_t p25_lookup = {
-    .format = p25_lookup_format,
-    .change = p25_lookup_change,
-    .is_bool = true,
-};
-
 static void recent_callers_format(char *buffer, size_t size)
 {
     snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_HIDE_RECENT_CALLERS) ? TEXT_OFF : TEXT_ON));
@@ -322,7 +304,6 @@ static const ui_item_t display_options_items[] = {
     {TEXT_TIMEZONE, ICONS_COUNT, UI_ITEM_CUSTOM, &timezone, NULL},
     {TEXT_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &time_shown, NULL},
     {TEXT_CALLER_PLACE, ICONS_COUNT, UI_ITEM_CUSTOM, &caller_place, NULL},
-    {TEXT_P25_ID_LOOKUP, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_lookup, NULL},
     {TEXT_SHOW_RECENT_CALLERS, ICONS_COUNT, UI_ITEM_CUSTOM, &recent_callers, NULL},
     {TEXT_HIDE_FREQUENCY, ICONS_COUNT, UI_ITEM_CUSTOM, &hide_frequency, NULL},
     {TEXT_THEME, ICONS_COUNT, UI_ITEM_CUSTOM, &theme_item, NULL},
@@ -412,7 +393,7 @@ static const ui_item_t main_menu_items[] = {
     {TEXT_GPS, ICONS_LOCATION, UI_ITEM_SCREEN, &gps_screen, NULL},
     {TEXT_SCAN_LOCKOUTS, ICONS_SCAN, UI_ITEM_SCREEN, &pick_list_screen, (void *)&lockouts_list},
 #if defined(BOARD_DM36)
-    {BT_TEXT_MENU, ICONS_BLUETOOTH, UI_ITEM_SCREEN, &bluetooth_menu_screen, NULL},
+    {BT_TEXT_MENU, ICONS_BLUETOOTH, UI_ITEM_LIST, &bluetooth_menu, NULL},
 #endif
 };
 

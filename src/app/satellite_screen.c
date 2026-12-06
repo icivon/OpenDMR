@@ -50,7 +50,6 @@
 #include <string.h>
 #include "util.h"
 #include "widgets.h"
-#include "frame_values.h"
 #include "draw.h"
 #include "fonts.h"
 #include "battery.h"
@@ -75,10 +74,8 @@
 #define POLAR_R        54
 #define TRACK_STEP_S   20
 #define LOOK_X         132
-#define SIGNAL_W       8   // the signal bar beside the look (azimuth, elevation, maximum), for the antenna (#348)
-#define SIGNAL_X       (FB_WIDTH - WIDGET_SAFE - SIGNAL_W)
-#define SIGNAL_Y       92
-#define SIGNAL_H       78
+#define IN_PASS_Y      62  // the "in pass" tag, over the azimuth
+#define IN_PASS_H      22
 #define FREQ_CARD_Y    200 // RX and TX on slim cards, as the channel screen's
 #define FREQ_CARD_H    24
 #define FREQ_CARD_GAP  4
@@ -587,12 +584,13 @@ static void draw_pass(void)
 
     draw_status("SAT", kind_name, in_pass);
 
-    // The header line: the name, the time left in the pass or the time to it (in the pass no tag of its own: the time
-    // left says it, #348)
+    // The header line: the name, the time left in the pass or the time to it; in the pass a tag over the azimuth
     if (pass) {
         if (in_pass) {
             format_duration(d, sizeof(d), (int32_t)(pass->los - now));
             snprintf(buffer, sizeof(buffer), "%s %s", text(TEXT_UI_TIME_LEFT), d);
+            (void)tag_draw(LOOK_X, IN_PASS_Y, IN_PASS_H, ICONS_COUNT, text(TEXT_UI_IN_PASS), &font_roboto17,
+                           THEME_COLOUR_RX);
         } else {
             format_duration(d, sizeof(d), (int32_t)(pass->aos - now));
             snprintf(buffer, sizeof(buffer), "%s %s", text(TEXT_UI_TIME_TO), d);
@@ -625,12 +623,6 @@ static void draw_pass(void)
         draw_look_value(148, TEXT_MAXIMUM, buffer);
     }
 
-    // The downlink's signal beside them, the S meter's scale upright: the antenna turned to its best
-    s_meter_data_t meter = {0};
-
-    s_meter_set_signal(&meter, frame_signal_dbm());
-    s_meter_draw_column(SIGNAL_X, SIGNAL_Y, SIGNAL_W, SIGNAL_H, &meter);
-
     // The frequencies corrected for the Doppler shift on their cards
     const satellite_freq_t *nominal = satellite_freq(sat, freq_kind);
 
@@ -642,7 +634,7 @@ static void draw_pass(void)
         snprintf(buffer, sizeof(buffer), "%d.%d Hz", nominal->tx_ctcss / 10, nominal->tx_ctcss % 10);
         cx = chip_draw_icon(cx, CHIPS_Y, ICONS_TONE, buffer, &font_roboto17, THEME_COLOUR_ACCENT, true);
     }
-    if ((int32_t)(sql_shown_until - ui_frame_ms()) > 0) {
+    if ((int32_t)(sql_shown_until - systime_get_ms()) > 0) {
         snprintf(buffer, sizeof(buffer), "%d%%", (sql - SQL_MIN) * 5);
         (void)chip_draw_icon(cx, CHIPS_Y, ICONS_SQUELCH, buffer, &font_roboto17, THEME_COLOUR_ACCENT, true);
     }

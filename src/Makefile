@@ -153,9 +153,15 @@ $(TARGET).elf: $(OBJS) ckcpu.ld
 $(TARGET).bin: $(TARGET).elf check-cpu
 	$(OBJCOPY) -O binary $< $@
 
-# 256-byte header as the OpenDM32 releases: "BFUV32-V2", 0xFF padding, "END" at 0xFD (the loader skips it)
+# 256-byte header: 0xFF padding, "END" at 0xFD. The DM-36 stock loader expects "BFUV36-V1"
+# (the original DM36.NRFB.01.026 package); keep the DM-32 name "BFUV32-V2".
+ifeq ($(BOARD),dm36)
+FW_HEADER := BFUV36-V1
+else
+FW_HEADER := BFUV32-V2
+endif
 $(TARGET)_BFUV32.bin: $(TARGET).bin
-	(printf 'BFUV32-V2'; head -c 244 /dev/zero | tr '\000' '\377'; printf 'END'; cat $<) > $@
+	(printf '$(FW_HEADER)'; head -c 244 /dev/zero | tr '\000' '\377'; printf 'END'; cat $<) > $@
 
 $(TARGET).elf.asm: $(TARGET).elf
 	$(OBJDUMP) -d $< > $@

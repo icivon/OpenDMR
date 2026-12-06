@@ -276,12 +276,12 @@ void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide)
 
 /* Receive */
 
-void trx_af_out(bool on)
+void RAM_CODE trx_af_out(bool on)
 {
     drv->af_out(on);
 }
 
-void trx_read_signal(uint8_t *signal, uint8_t *noise)
+void RAM_CODE trx_read_signal(uint8_t *signal, uint8_t *noise)
 {
     drv->read_signal(signal, noise);
 }
@@ -296,7 +296,7 @@ void trx_set_tx_tone(uint16_t tone)
     drv->set_tx_tone(tone);
 }
 
-bool trx_rx_tone_detected(uint16_t tone)
+bool RAM_CODE trx_rx_tone_detected(uint16_t tone)
 {
     return drv->rx_tone_detected(tone);
 }

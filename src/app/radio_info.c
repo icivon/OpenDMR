@@ -118,7 +118,7 @@ static const char *item_value(int item, char *buffer, size_t size)
 {
     datetime_fields_t now;
     int volts_x10 = battery_voltage_x10();
-    uint32_t minutes = ui_frame_ms() / 60000UL;
+    uint32_t minutes = systime_get_ms() / 60000UL;
 
     datetime_to_fields(datetime_shown(), &now);
     switch (item) {
@@ -191,7 +191,6 @@ static bool set_entry(void)
         }
         settings.location_lat = ((uint32_t)lat_deg << 23) + ((uint32_t)value_of(2, 4) * 10) + (south ? LOCATION_SOUTH : 0);
         settings.location_lon = ((uint32_t)lon_deg << 23) + ((uint32_t)value_of(9, 4) * 10) + (west ? LOCATION_SOUTH : 0);
-        settings_changed(); // kept over power off
         settings_save_if_changed();
         return true;
     }
