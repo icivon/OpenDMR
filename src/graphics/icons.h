@@ -61,7 +61,9 @@ typedef enum {
     ICONS_LOCK,          // padlock
     ICONS_MAIL,          // envelope
     ICONS_SQUELCH,       // signal bars under a threshold line (14 wide)
+#if defined(BOARD_DM36)
     ICONS_BLUETOOTH,     // Bluetooth rune (DM-36 only menu)
+#endif
     ICONS_COUNT
 } icons_id_t;
 

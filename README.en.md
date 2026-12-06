@@ -71,15 +71,17 @@ Users: download the package from [Releases](../../releases) and follow the
    The default branch is `develop`, where development goes on; for the source of the releases add `-b main` (or
    `-b v<version>`). In a clone made without `--recursive`: `git submodule update --init` in the root.
 
-2. Toolchain: on Windows, use **Xuantie-800 GCC 13.3.0 (csky-elfabiv2)**, part of the C-Sky Development
+2. The toolchain (not in the repository): **Xuantie-800 GCC 13.3.0 (csky-elfabiv2)**, part of the C-Sky Development
    Suite (CDS) 5.2.21: download it (after registering) from
    <https://www.xrvm.cn/community/download?versionId=4498138066258563072>. Put the MinGW folder of the CDS into
    `toolchain/` in the repository root, so that there are `toolchain/MinGW/csky-elfabiv2-tools/bin` and
    `toolchain/MinGW/msys/1.0/bin` (make).
-   On Linux, if the local `toolchain/bin/csky-unknown-elf-*` toolchain is installed, the Makefile detects it
-   automatically; otherwise install a compatible toolchain and set `CROSS`.
 
-3. On Windows, put those two on the PATH and run `make` in `src/`:
+   `make` checks that the image is CK803S code and stops with an error otherwise (`make check-cpu`): a toolchain
+   without the `csky-elfabiv2-gcc` driver loses `-mcpu` and the multilib, links the ck810 libc and the radio does not
+   boot. `ALLOW_WRONG_CPU=1` turns the check into a warning, for a deliberate other target.
+
+3. Put those two on the PATH and run `make` in `src/`:
 
    ```powershell
    $env:PATH = "$PWD\toolchain\MinGW\csky-elfabiv2-tools\bin;$PWD\toolchain\MinGW\msys\1.0\bin;$env:PATH"
@@ -90,6 +92,28 @@ The output is `src/build/opendmr.bin` (and `.elf`, `.map`, and `opendmr_BFUV32.b
 update mode). The vocoder is built straight from `vocoder/c/ambe/` by `src/Makefile`. The Chinese font file:
 `py tools/fonts/mkfont_pack.py` → `tools/fonts/build/cjk.bin`; languages and fonts are written by the CPS
 (or `tools/lang/lang_tool.py`), see [docs/i18n.en.md](docs/i18n.en.md).
+
+## Testing
+
+The tests in `tests/` build the C test programs with the PC's gcc and run them; no radio is needed and nothing is
+written in the repository.
+
+1. Once: `py -3 -m pip install pytest numpy`, and a gcc for the PC: MSYS2 (<https://www.msys2.org>), then in its UCRT64
+   shell `pacman -S mingw-w64-ucrt-x86_64-gcc` (`C:\msys64\ucrt64\bin\gcc.exe` is found by itself; `$env:GCC` to use
+   another gcc). Ubuntu: `sudo apt install gcc python3-pytest python3-numpy`; macOS: `xcode-select --install`.
+
+2. In the repository root:
+
+   ```powershell
+   py -3 -m pytest                    # every test (Linux, macOS: python3 -m pytest)
+   py -3 -m pytest -k sms             # only the ones whose name has "sms"
+   py -3 -m pytest tests\firmware     # only one folder
+   ```
+
+A test that cannot run here (no gcc, no numpy, the `p25` submodule not checked out) is skipped, and the summary at
+the end says what is missing and how to install it. With `$env:OPENDMR_REQUIRE = "all"` (or a list such as
+`gcc,numpy`) these are failures instead, for a CI run that must not pass by skipping. The scripts such as
+`tools\radio_fsm\run.py` still work on their own.
 
 ## Flashing (development)
 

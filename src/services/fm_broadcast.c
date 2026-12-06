@@ -92,10 +92,17 @@ static bool is_on = false;
 static bool seeking = false;
 static uint16_t seek_bits = 0; // CTRL_SEEK and its direction while seeking
 static bool muted = false;
+#if BOARD_VOLUME_POT
 static bool requested_mute = false;
 static bool volume_mute = false;
+#endif
 static uint16_t frequency = 999;
+#if BOARD_VOLUME_POT
 static uint16_t volume_reg = VOLUME_VALUE; // REG05, with VOLUME[3:0] from the knob
+#define FM_VOLUME_WORD volume_reg
+#else
+#define FM_VOLUME_WORD VOLUME_VALUE
+#endif
 
 // RDS name: 4 segments of 2 characters, sent in turn 0, 1, 2, 3; stations scroll text through it. A turn is taken
 // when its 4 segments came in order, each the same as in the turn before (block D, the characters, has no error flag
@@ -292,6 +299,7 @@ static uint16_t ctrl(void)
     return CTRL_ON | (muted ? 0 : CTRL_DMUTE);
 }
 
+#if BOARD_VOLUME_POT
 static void update_mute(void)
 {
     bool mute = requested_mute || volume_mute;
@@ -301,13 +309,21 @@ static void update_mute(void)
         chip_write(REG_CTRL, ctrl() | (seeking ? seek_bits : 0));
     }
 }
+#endif
 
 void fm_broadcast_mute(bool mute)
 {
+#if BOARD_VOLUME_POT
     requested_mute = mute;
-    update_mute(); // a seek up goes on up
+    mute = requested_mute || volume_mute;
+#endif
+    if (is_on && (mute != muted)) {
+        muted = mute;
+        chip_write(REG_CTRL, ctrl() | (seeking ? seek_bits : 0)); // a seek up goes on up
+    }
 }
 
+#if BOARD_VOLUME_POT
 void fm_broadcast_set_volume(uint8_t percent)
 {
     uint8_t level = (uint8_t)((((uint16_t)percent * 15u) + 50u) / 100u);
@@ -322,14 +338,18 @@ void fm_broadcast_set_volume(uint8_t percent)
         update_mute();
     }
 }
+#endif
 
 bool fm_broadcast_start(uint16_t start_frequency)
 {
+#if defined(BOARD_DM36)
     uint16_t id;
+#endif
 
 #ifdef BOARD_PIN_FM_ENABLE
     fm_receiver_enable(true);
 #endif
+#if defined(BOARD_DM36)
     // The bus held low answers every write with a false ACK (the DM-36's SDA, docs/dm36-porting.md 4.1.1): a write
     // that "succeeds" proves nothing. The chip id is the only tell - 0x58xx for an RDA5807, 0 for nothing answering.
     if (!chip_read(REG_CHIPID, &id) || ((id & 0xFF00) != 0x5800)) {
@@ -338,6 +358,7 @@ bool fm_broadcast_start(uint16_t start_frequency)
 #endif
         return false;
     }
+#endif
     if (!chip_write(REG_CTRL, CTRL_SOFT_RESET)) {
 #ifdef BOARD_PIN_FM_ENABLE
         fm_receiver_enable(false);
@@ -347,7 +368,7 @@ bool fm_broadcast_start(uint16_t start_frequency)
     muted = true; // until the amplifier has started
     chip_write(REG_CTRL, ctrl());
     chip_wait_crystal();
-    chip_write(REG_VOLUME, volume_reg);
+    chip_write(REG_VOLUME, FM_VOLUME_WORD);
     is_on = true;
     seeking = false;
     fm_broadcast_tune(start_frequency);

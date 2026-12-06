@@ -147,6 +147,7 @@ static void RAM_CODE rx_byte(uint8_t c)
     }
 }
 
+#if defined(BOARD_DM36)
 void cable_link_inject(const uint8_t *data, uint32_t length)
 {
     if ((data == NULL) || handling) {
@@ -165,6 +166,7 @@ void cable_link_inject(const uint8_t *data, uint32_t length)
         xTaskNotifyGive(task_handle);
     }
 }
+#endif
 
 static void cps_reply(const uint8_t *data, uint32_t length, bool from_monitor)
 {
@@ -695,8 +697,8 @@ void cable_link_handle_pending(bool from_monitor)
     handling = false;
 }
 
-// In the 1 ms interrupt (services/systime.c, the watchdog): from RAM
-bool RAM_CODE cable_link_used_within(uint32_t ms)
+// The cable used lately (the auto power off, the keypad lock: idle.c, lock_screen.c)
+bool cable_link_used_within(uint32_t ms)
 {
     return handling || (used && ((systime_get_ms() - used_ms) < ms));
 }

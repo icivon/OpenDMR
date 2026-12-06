@@ -389,7 +389,11 @@ void ui_list_remember(uint16_t id, int32_t selected)
 
 static uint16_t list_id(const ui_list_t *l)
 {
-    const char *title = (l->title < TEXT_COUNT) ? text_en[l->title] : text(l->title);
+#if defined(BOARD_DM36)
+    const char *title = (l->title < TEXT_COUNT) ? text_en[l->title] : text(l->title); // its own titles too
+#else
+    const char *title = text_en[l->title];
+#endif
 
     return ui_list_id(title);
 }

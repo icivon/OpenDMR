@@ -701,8 +701,12 @@ static bool do_action(keymap_action_t action)
                 tx_target_clear_timeslot();
             }
             break;
-        case KEYMAP_MODE: // FM, AM, USB, LSB, DMR; shortwave is USB / LSB only
-            channel.mode = codeplug_mode_step_for_frequency(channel.rx_freq, channel.mode, 1);
+        case KEYMAP_MODE: // FM, AM, USB, LSB, DMR
+#if defined(BOARD_DM36)
+            channel.mode = codeplug_mode_step_for_frequency(channel.rx_freq, channel.mode, 1); // shortwave: USB / LSB only
+#else
+            channel.mode = codeplug_mode_step(channel.mode, 1);
+#endif
             keep(TEMP_MODE);
             ui_key_beep((channel.mode == CODEPLUG_MODE_FM) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY);
             break;
@@ -1033,7 +1037,7 @@ static void draw(void)
     char cc_text[16];
     char detail[24];
     char squelch[24];
-    uint32_t now = systime_get_ms();
+    uint32_t now = ui_frame_ms();
     dmr_call_t call;
     p25_call_t p25;
     nxdn_call_t nxdn;
@@ -1215,12 +1219,9 @@ static void draw(void)
         }
     }
 
-    // The last heard callers, only on DMR and P25 channels and only of that protocol (a P25 entry has no timeslot).
-    // The line above is the channel's TX contact, so each row carries the caller's own TG (or PC).
-    if (!extra_option(EXTRA_OPTION_HIDE_RECENT_CALLERS) &&
-        ((channel.mode == CODEPLUG_MODE_DMR) || (channel.mode == CODEPLUG_MODE_P25))) {
-        bool p25 = (channel.mode == CODEPLUG_MODE_P25);
-
+    // The last heard callers on a digital channel, only of its mode. The line above is the channel's TX contact, so
+    // each row carries the caller's own TG (or PC); a callsign mode's (M17, YSF, D-STAR) its destination.
+    if (!extra_option(EXTRA_OPTION_HIDE_RECENT_CALLERS) && codeplug_mode_is_digital(channel.mode)) {
         // read and formatted once per frame (ui_frame()), not in each strip: the callers' names come from the ID
         // database in the SPI flash
         if ((recent_frame != ui_frame()) || !recent_valid) {
@@ -1231,13 +1232,16 @@ static void draw(void)
                 if (!last_heard_get(i, &recent_entry)) {
                     break;
                 }
-                if (p25 ? (recent_entry.timeslot != LAST_HEARD_TS_UNKNOWN) : (recent_entry.timeslot > 1)) {
-                    continue; // only the callers of the channel's protocol (DMR: a timeslot; not NXDN's)
+                if (last_heard_mode(&recent_entry) != channel.mode) {
+                    continue;
                 }
                 last_heard_format_caller(&recent_entry, recent_name[recent_found], sizeof(recent_name[recent_found]));
                 last_heard_format_elapsed(&recent_entry, now, recent_when[recent_found],
                                           sizeof(recent_when[recent_found]));
-                if ((recent_entry.tg_or_pc >> 24) == LAST_HEARD_PC_FLAG) {
+                if (last_heard_is_callsign(&recent_entry)) {
+                    snprintf(recent_detail[recent_found], sizeof(recent_detail[recent_found]), "%s",
+                             recent_entry.called);
+                } else if ((recent_entry.tg_or_pc >> 24) == LAST_HEARD_PC_FLAG) {
                     snprintf(recent_detail[recent_found], sizeof(recent_detail[recent_found]), "%s", text(TEXT_PC));
                 } else {
                     snprintf(recent_detail[recent_found], sizeof(recent_detail[recent_found]), "%s %lu",

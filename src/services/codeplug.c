@@ -456,6 +456,7 @@ uint8_t codeplug_mode_step(uint8_t mode, int direction)
     return mode_order[at];
 }
 
+#if defined(BOARD_DM36)
 uint8_t codeplug_mode_for_frequency(uint32_t frequency, uint8_t mode)
 {
     return codeplug_frequency_is_shortwave(frequency) && !codeplug_mode_is_ssb(mode) ? CODEPLUG_MODE_USB : mode;
@@ -469,6 +470,7 @@ uint8_t codeplug_mode_step_for_frequency(uint32_t frequency, uint8_t mode, int d
     mode = codeplug_mode_for_frequency(frequency, mode);
     return (mode == CODEPLUG_MODE_USB) ? CODEPLUG_MODE_LSB : CODEPLUG_MODE_USB;
 }
+#endif
 
 static void channel_from_codeplug(codeplug_channel_t *channel)
 {
@@ -486,7 +488,9 @@ static void channel_from_codeplug(codeplug_channel_t *channel)
     }
     channel->rx_freq = codeplug_bcd_to_int(channel->rx_freq);
     channel->tx_freq = codeplug_bcd_to_int(channel->tx_freq);
+#if defined(BOARD_DM36)
     channel->mode = codeplug_mode_for_frequency(channel->rx_freq, channel->mode);
+#endif
     channel->rx_tone = css_from_codeplug(channel->rx_tone);
     channel->tx_tone = css_from_codeplug(channel->tx_tone);
     channel->not_in_codeplug_flag = 0;
@@ -498,8 +502,6 @@ static void channel_from_codeplug(codeplug_channel_t *channel)
 
 static void channel_to_codeplug(const codeplug_channel_t *channel, codeplug_channel_t *stored)
 {
-    uint8_t mode = codeplug_mode_for_frequency(channel->rx_freq, channel->mode);
-
     memcpy(stored, channel, CHANNEL_SIZE);
     stored->mode = (codeplug_mode_is_digital(channel->mode) ? 1 : 0);
     stored->opendmr_mode = (channel->mode == CODEPLUG_MODE_P25)    ? OPENDMR_MODE_P25
@@ -508,6 +510,11 @@ static void channel_to_codeplug(const codeplug_channel_t *channel, codeplug_chan
                            : (channel->mode == CODEPLUG_MODE_YSF)  ? OPENDMR_MODE_YSF
                            : (channel->mode == CODEPLUG_MODE_DSTAR) ? OPENDMR_MODE_DSTAR
                                                                    : 0; // FM, DMR: as the CPS writes it
+#if defined(BOARD_DM36)
+    uint8_t mode = codeplug_mode_for_frequency(channel->rx_freq, channel->mode);
+#else
+    uint8_t mode = channel->mode;
+#endif
     for (uint8_t i = 1; i < ANALOG_MODES; i++) {
         if (analog_modes[i] == mode) {
             stored->opendmr_mode = (uint8_t)(OPENDMR_MODE_TAG | i);
@@ -580,15 +587,12 @@ bool codeplug_frequency_can_transmit(uint32_t frequency)
     return (i >= 0) && bands[i].tx;
 }
 
+#if defined(BOARD_DM36)
 bool codeplug_frequency_is_shortwave(uint32_t frequency)
 {
-#if defined(BOARD_DM36)
     return (frequency >= DM36_SHORTWAVE_RX_MIN) && (frequency <= DM36_SHORTWAVE_RX_MAX);
-#else
-    (void)frequency;
-    return false;
-#endif
 }
+#endif
 
 bool codeplug_write_channel(int number, const codeplug_channel_t *channel)
 {

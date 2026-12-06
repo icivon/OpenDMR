@@ -323,7 +323,12 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
             apply_shift(direction);
             break;
         case ITEM_MODE: // FM, AM, USB, LSB, DMR (DMR is 12.5 kHz)
-            edit->mode = codeplug_mode_step_for_frequency(edit->rx_freq, edit->mode, direction);
+            edit->mode =
+#if defined(BOARD_DM36)
+                codeplug_mode_step_for_frequency(edit->rx_freq, edit->mode, direction);
+#else
+                codeplug_mode_step(edit->mode, direction);
+#endif
             if ((edit->mode == CODEPLUG_MODE_DMR) || (edit->mode == CODEPLUG_MODE_NXDN) ||
                 (edit->mode == CODEPLUG_MODE_M17) || (edit->mode == CODEPLUG_MODE_YSF) ||
                 (edit->mode == CODEPLUG_MODE_DSTAR)) {
@@ -729,7 +734,9 @@ static bool entry_set(uint32_t value)
         return false;
     } else if (entry_item == ITEM_RX) {
         edit->rx_freq = value;
+#if defined(BOARD_DM36)
         edit->mode = codeplug_mode_for_frequency(value, edit->mode);
+#endif
     } else {
         edit->tx_freq = value;
     }
@@ -934,7 +941,7 @@ static void draw_entry(int item)
     if (id) {
         digit_entry_draw(&entry, x, card_y + 10); // roboto44: the digits' baseline 51 rows down the card
     } else {
-        draw_text(FB_WIDTH - WIDGET_SAFE - 8, card_y + 3, "MHz", &font_roboto12, FONT_ALIGN_RIGHT,
+        draw_text(FB_WIDTH - WIDGET_SAFE - 8, card_y + 3, "MHz", FREQ_UNIT_FONT, FONT_ALIGN_RIGHT,
                   THEME_COLOUR_TEXT_DIM);
         (void)digit_entry_draw_freq(&entry, x, card_y + 51 - FREQ_STYLE_VFO.large->ascent, &FREQ_STYLE_VFO);
     }

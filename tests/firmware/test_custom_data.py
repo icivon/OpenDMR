@@ -2,7 +2,7 @@
 through a restart. The C test is tools/custom_data/test_keymap_persist.c"""
 from testlib.cc import CProgram
 
-SRC = ('config', 'board', 'hal', 'drivers', 'services', 'app', 'ui', 'ui/text', 'freertos/include',
+SRC = ('board', 'config', 'hal', 'drivers', 'services', 'app', 'ui', 'ui/text', 'freertos/include',
        'freertos/portable/CK803')
 CUSTOM_DATA = CProgram('custom_data',
                        sources=('tools/custom_data/test_keymap_persist.c', 'tools/custom_data/flashsim.c',

@@ -80,7 +80,6 @@
 
 static bool id_read;           // fd68xx_read_id() reset the chip and read its ID
 static uint16_t chip_id;
-#define AF_ENABLE 0x0002 // REG_AF bit 1: the audio output on (the mute value has it clear on the FD6818B)
 static uint16_t af_on = BOARD_AF_FM_WORD; // DM-32: 0x6142, DM-36: 0x6943 (BOARD_AF_FM_WORD)
 static uint16_t if_default;    // 0x3D and 0x2F as the chip starts (fd68xx_note_defaults()), for FM
 static uint16_t reg_2f_default;
@@ -170,10 +169,14 @@ void fd68xx_set_demod(trx_demod_t new_demod)
 {
     bool am = (new_demod == TRX_DEMOD_AM);
 
+#if BOARD_AF_WORD_DEMOD_SOURCE
+    af_on = (uint16_t)(AF_MUTED | ((am ? AF_AM : ((new_demod == TRX_DEMOD_SSB) ? AF_SSB : AF_FM)) << 8));
+#else
     // A board that names its own word (BOARD_AF_FM_WORD) keeps it in every analog mode: the DM-36 takes the flat
     // discriminator through the modem, where the source field of the FD6818's own audio out means nothing.
-    af_on = BOARD_AF_FM_WORD;
     (void)am;
+    af_on = BOARD_AF_FM_WORD;
+#endif
     trx_spi_write(REG_AF, AF_MUTED);
     trx_spi_write(REG_IF, (new_demod == TRX_DEMOD_SSB) ? 0 : if_default);
     // The AFC off in every mode, as the FD6818 manual says with a TCXO ("AFC 设置"; the radio's is calibrated). On, with
@@ -212,7 +215,7 @@ void fd68xx_set_mic_gain(uint8_t gain)
     trx_spi_write(0x7D, (uint16_t)(0xE340 | ((gain > TRX_MIC_GAIN_MAX) ? TRX_MIC_GAIN_MAX : gain)));
 }
 
-void RAM_CODE fd68xx_read_signal(uint8_t *signal, uint8_t *noise)
+void fd68xx_read_signal(uint8_t *signal, uint8_t *noise)
 {
     *signal = (uint8_t)((trx_spi_read(REG_SIGNAL) & 0x1FF) >> 1);
     *noise = (uint8_t)trx_spi_read(REG_NOISE);
@@ -352,7 +355,7 @@ void fd68xx_tx_fsk(const uint8_t *data, uint32_t length, bool wide)
     trx_spi_write(REG_CONTROL, CONTROL_TX);
 }
 
-void RAM_CODE fd68xx_af_out(bool on)
+void fd68xx_af_out(bool on)
 {
     trx_spi_write(REG_AF, on ? af_on : AF_MUTED);
 }
@@ -440,7 +443,7 @@ void fd68xx_set_tx_tone(uint16_t tone)
 }
 
 // 0x0C: bit 10 CTCSS, bit 14 DCS, bit 15 inverted DCS (the stock firmware, 0x300EE06 / 0x300EE10)
-bool RAM_CODE fd68xx_rx_tone_detected(uint16_t tone)
+bool fd68xx_rx_tone_detected(uint16_t tone)
 {
     uint16_t flags;
 

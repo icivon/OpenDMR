@@ -65,7 +65,10 @@
 // The DM-36 needs the FD6818's flat discriminator on the modem's AF input (0x6943, its digital receive value) and the
 // audio played from the modem's own DAC (AUDIO_CONTROL bit 6): its AF output pin carries no demodulated audio at all.
 #ifndef BOARD_AF_FM_WORD
-#define BOARD_AF_FM_WORD (AF_MUTED | 0x0002 | (BOARD_AF_FM << 8))
+#define BOARD_AF_FM_WORD (AF_MUTED | (BOARD_AF_FM << 8))
+#endif
+#ifndef BOARD_AF_WORD_DEMOD_SOURCE
+#define BOARD_AF_WORD_DEMOD_SOURCE 1 // the AF word's source field follows the demodulator (AM, SSB, FM)
 #endif
 #define DMR_50_TX     0x3B18 // 0x50 while a DMR burst is sent (stock 0x2b5a8)
 

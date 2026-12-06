@@ -394,9 +394,11 @@ static void step_frequency(int steps, bool tx_frequency)
     }
     v->rx_freq = rx;
     v->tx_freq = tx;
+#if defined(BOARD_DM36)
     if (!editing_tx) {
         v->mode = codeplug_mode_for_frequency(rx, v->mode);
     }
+#endif
     changed();
 }
 
@@ -412,7 +414,9 @@ static bool set_frequency(uint32_t frequency)
         v->tx_freq = frequency;
     } else {
         v->rx_freq = frequency;
+#if defined(BOARD_DM36)
         v->mode = codeplug_mode_for_frequency(frequency, v->mode);
+#endif
     }
     changed();
     return true;
@@ -425,12 +429,13 @@ static bool handle_entry(const ui_event_t *ev)
     uint8_t sides = (UI_MODIFIER_SK1 | UI_MODIFIER_SK2);
 
     if (!digit_entry_active(&entry)) {
-        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit < 0) || (held & sides)) {
+#if defined(BOARD_DM36)
+        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit < 0) || (held & sides)) { // DM-36: shortwave, 0 first accepted
             return false;
         }
-#if !defined(BOARD_DM36)
-        if (digit == 0) {
-            return false; // nothing under 100 MHz
+#else
+        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit <= 0) || (held & sides)) { // nothing under 100 MHz
+            return false;
         }
 #endif
     } else if ((digit >= 0) && (held & sides)) {
@@ -569,7 +574,11 @@ static void toggle_mode(void)
 {
     codeplug_channel_t *v = vfo();
 
+#if defined(BOARD_DM36)
     v->mode = codeplug_mode_step_for_frequency(v->rx_freq, v->mode, 1);
+#else
+    v->mode = codeplug_mode_step(v->mode, 1);
+#endif
     ui_key_beep((v->mode == CODEPLUG_MODE_FM) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY);
     changed();
 }
@@ -1024,14 +1033,14 @@ static void draw_frequency(int32_t card_y, bool is_tx, uint32_t frequency, unsig
     int32_t y = card_y + FREQ_BASELINE - style->large->ascent; // the large digits' line top
     char buffer[16];
 
-    if (!fb_strip_hits(card_y, card_y + FREQ_CARD_H + STEP_MARK_ROWS + 4)) { // the step marks may reach under it
+    if (!fb_window_rows(card_y, card_y + FREQ_CARD_H + STEP_MARK_ROWS + 4)) { // the step marks may reach under it
         return;
     }
     // the edge and the RX / TX label in that colour
     card_draw(card_y, card_y + FREQ_CARD_H, CARD_RADIUS, true, colour);
     font_draw_text(FREQ_IN_X, card_y + 3, text(is_tx ? TEXT_UI_TX : TEXT_UI_RX), &font_roboto12_bold, FONT_ALIGN_LEFT,
                    colour);
-    draw_text(FB_WIDTH - WIDGET_SAFE - 8, card_y + 3, "MHz", &font_roboto12, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_DIM);
+    draw_text(FB_WIDTH - WIDGET_SAFE - 8, card_y + 3, "MHz", FREQ_UNIT_FONT, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_DIM);
     digit_entry_format_frequency(frequency, buffer, sizeof(buffer));
     if (selected && digit_entry_active(&entry)) {
         (void)digit_entry_draw_freq(&entry, FREQ_IN_X, y, style); // its own cursor

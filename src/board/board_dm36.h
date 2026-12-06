@@ -61,6 +61,7 @@
  * undecoded bursts (the "machine gun" at the top). So the analog modes take it too, and the modem's own FM audio out
  * stays unused. The sound is a flat discriminator (no de-emphasis): it is the link being proved, not the final tone. */
 #define BOARD_AF_FM_WORD 0x6943
+#define BOARD_AF_WORD_DEMOD_SOURCE 0
 
 /* The RadioFoundry DM-36 board map identifies PTA29 as the broadcast tuner enable, active low.
  * Keep it off at boot and assert it before probing the RDA5807A. */

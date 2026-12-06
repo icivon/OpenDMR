@@ -155,6 +155,7 @@ void trx_set_fm(uint8_t rx_volume)
     trx_set_demod(TRX_DEMOD_FM);
 }
 
+#if BOARD_VOLUME_POT
 // The receive level (0x48), the analog modes: trx_set_fm() writes the factory one, the radio's volume proceeds from it
 void trx_set_volume(uint8_t rx_volume)
 {
@@ -163,6 +164,7 @@ void trx_set_volume(uint8_t rx_volume)
     }
     drv->set_volume(rx_volume);
 }
+#endif
 
 void trx_set_demod(trx_demod_t new_demod)
 {
@@ -276,12 +278,12 @@ void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide)
 
 /* Receive */
 
-void RAM_CODE trx_af_out(bool on)
+void trx_af_out(bool on)
 {
     drv->af_out(on);
 }
 
-void RAM_CODE trx_read_signal(uint8_t *signal, uint8_t *noise)
+void trx_read_signal(uint8_t *signal, uint8_t *noise)
 {
     drv->read_signal(signal, noise);
 }
@@ -296,7 +298,7 @@ void trx_set_tx_tone(uint16_t tone)
     drv->set_tx_tone(tone);
 }
 
-bool RAM_CODE trx_rx_tone_detected(uint16_t tone)
+bool trx_rx_tone_detected(uint16_t tone)
 {
     return drv->rx_tone_detected(tone);
 }

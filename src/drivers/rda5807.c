@@ -43,9 +43,11 @@
 #define ADDRESS_RANDOM 0x11
 #define HALF_BIT_US    5
 
-// The stock firmware drives SDA high while writing (DDR=1, output high) and only releases it (DDR=0, input) to read
-// the ACK and the read data. Driving it high instead of releasing keeps the write high bits off a missing pull-up:
-// releasing on a board without an SDA pull-up left the line low and the chip never answered (fm-broadcast silent).
+#if defined(BOARD_DM36)
+// DM-36: the stock firmware drives SDA high while writing (DDR=1, output high) and only releases it (DDR=0, input) to
+// read the ACK and the read data. Driving it high instead of releasing keeps the write high bits off a missing
+// pull-up: releasing on a board without an SDA pull-up left the line low and the chip never answered (fm-broadcast
+// silent).
 static void sda_high(void)
 {
     gpio_output(PIN_SDIO, true);
@@ -56,6 +58,14 @@ static void sda_release(void)
 {
     gpio_input(PIN_SDIO);
 }
+#else
+static void sda_high(void)
+{
+    gpio_input(PIN_SDIO);
+}
+
+#define sda_release() sda_high()
+#endif
 
 static void sda_low(void)
 {

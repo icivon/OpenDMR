@@ -123,10 +123,10 @@ void transmit_on(void)
     squelch_close();
     rx_beep_cancel();
     leds_red(true);
+    trx_set_tx_tone(rs.channel.tx_tone);
     trx_set_frequency(tx, wide);
     lna(false, 0);
     trx_transmit_prepare();
-    trx_set_tx_tone(rs.channel.tx_tone);
     trx_set_mic_gain(settings.mic_gain_fm); // the FM mic goes to the FD6818 (the codec gain is the DMR one)
     modem_fm_transmit(wide, settings.mic_gain_fm);
 #if BOARD_MIC_SAME_LEVEL_FOR_ANALOG
@@ -459,8 +459,12 @@ static bool in_band_limits(uint32_t frequency)
 // A frequency the radio may transmit on (the hardware's bands and the band limits of the settings)
 bool tx_frequency_ok(uint32_t frequency)
 {
+#if defined(BOARD_DM36)
     return trx_locked() && !codeplug_frequency_is_shortwave(rs.channel.rx_freq) &&
            codeplug_frequency_can_transmit(frequency) && in_band_limits(frequency);
+#else
+    return trx_locked() && codeplug_frequency_can_transmit(frequency) && in_band_limits(frequency);
+#endif
 }
 
 radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
@@ -471,9 +475,15 @@ radio_tx_check_t tx_check(const codeplug_channel_t *c, bool valid)
     if (!valid) {
         return RADIO_TX_NO_CHANNEL;
     }
-    if ((c->flag4 & FLAG4_RX_ONLY) || codeplug_frequency_is_shortwave(c->rx_freq)) {
+#if defined(BOARD_DM36)
+    if (codeplug_channel_rx_only(c) || codeplug_frequency_is_shortwave(c->rx_freq)) {
         return RADIO_TX_RX_ONLY;
     }
+#else
+    if (codeplug_channel_rx_only(c)) {
+        return RADIO_TX_RX_ONLY;
+    }
+#endif
     if (!codeplug_mode_can_transmit(c->mode)) {
         return RADIO_TX_RX_MODE;
     }

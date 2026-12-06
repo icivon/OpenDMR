@@ -88,8 +88,10 @@ static inline bool codeplug_mode_can_transmit(uint8_t mode)
 const char *codeplug_mode_name(uint8_t mode); // "FM", "DMR", "AM", "USB", "LSB", "P25", "NXDN", "M17", "YSF", "D-STAR"
 // the mode key's order: FM, AM, USB, LSB, DMR, P25, NXDN, M17, YSF, D-STAR
 uint8_t codeplug_mode_step(uint8_t mode, int direction);
+#if defined(BOARD_DM36)
 uint8_t codeplug_mode_for_frequency(uint32_t frequency, uint8_t mode);
 uint8_t codeplug_mode_step_for_frequency(uint32_t frequency, uint8_t mode, int direction);
+#endif
 
 // A channel as stored (56 bytes), then two values worked out when it is read
 typedef struct {
@@ -406,7 +408,7 @@ bool codeplug_frequency_can_transmit(uint32_t frequency);
 // Uncalibrated shortwave receive-only experiment, in 10 Hz units: 18-30 MHz.
 #define DM36_SHORTWAVE_RX_MIN 1800000UL
 #define DM36_SHORTWAVE_RX_MAX 3000000UL
-#endif
 bool codeplug_frequency_is_shortwave(uint32_t frequency);
+#endif
 
 #endif

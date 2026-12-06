@@ -186,24 +186,27 @@ static void set_bandwidth(bool wide)
 
 static bool fm_audio_before_beep = false; // modem_beep()
 
+#if BOARD_VOLUME_POT
 // The volume knob's level: the actual gain is applied to the decoded PCM (dmr_sound.c / voice_play.c). Writing it
 // into the codec's hardware gain instead amplified the noise floor and clipped on this board (2026-11-28).
-#if BOARD_VOLUME_POT
 static uint8_t rx_volume_level = BOARD_ANALOG_RX_VOLUME;
-#else
-static uint8_t rx_volume_level;
-#endif
 
 uint8_t modem_rx_volume(void)
 {
     return rx_volume_level;
 }
 
+void modem_set_rx_volume(uint8_t level)
+{
+    rx_volume_level = (uint8_t)(level > 100 ? 100 : level); // the DM-36's level is a percentage
+}
+#endif
+
 // The calibrated GCR_DACL code with the board's receive headroom (BOARD_RX_DAC_ATTENUATION_DB). The code is
 // signed-ish: 0 - 31 are 0 / -31 dB, 33 - 63 the positive steps (64 - code dB); 0x80 is the enable bit.
+#if BOARD_RX_DAC_ATTENUATION_DB > 0
 uint8_t modem_rx_dac_gain(uint8_t calibrated_gain)
 {
-#if BOARD_RX_DAC_ATTENUATION_DB > 0
     uint8_t code = (uint8_t)(calibrated_gain & 0x3Fu);
     int db = (code <= 31u) ? -(int)code : 64 - (int)code;
 
@@ -213,19 +216,8 @@ uint8_t modem_rx_dac_gain(uint8_t calibrated_gain)
     }
     code = (uint8_t)((db <= 0) ? -db : 64 - db);
     return (uint8_t)((calibrated_gain & 0x80u) | code);
-#else
-    return calibrated_gain;
-#endif
 }
-
-void modem_set_rx_volume(uint8_t level)
-{
-#if BOARD_VOLUME_POT
-    rx_volume_level = (uint8_t)(level > 100 ? 100 : level); // the DM-36's level is a percentage
-#else
-    rx_volume_level = (uint8_t)(level > 15 ? 15 : level);
 #endif
-}
 
 void modem_fm_receive(bool wide, uint8_t dac_gain)
 {
@@ -257,7 +249,7 @@ void modem_fm_transmit(bool wide, uint8_t mic_gain)
     GCR_ADCL = mic_gain | 0x80;
 }
 
-void RAM_CODE modem_fm_audio(bool on)
+void modem_fm_audio(bool on)
 {
     if (on) {
         AUDIO_CONTROL |= BITSET(6);

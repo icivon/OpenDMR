@@ -65,13 +65,15 @@ DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](d
    默认分支是开发分支 `develop`；要发布版的源码加 `-b main`（或 `-b v<版本>`）。
    已经 clone 的，在根目录运行 `git submodule update --init`。
 
-2. 工具链：Windows 使用 **玄铁 Xuantie-800 GCC 13.3.0（csky-elfabiv2）**，随 C-Sky Development Suite (CDS) 5.2.21
+2. 工具链（不在仓库里）：**玄铁 Xuantie-800 GCC 13.3.0（csky-elfabiv2）**，随 C-Sky Development Suite (CDS) 5.2.21
    提供，注册后从 <https://www.xrvm.cn/community/download?versionId=4498138066258563072> 下载。
    把 CDS 自带的 MinGW 目录放到仓库根目录的 `toolchain/`，得到 `toolchain/MinGW/csky-elfabiv2-tools/bin` 和
    `toolchain/MinGW/msys/1.0/bin`（make）。
-   Linux 可使用本机 `toolchain/bin/csky-unknown-elf-*` 工具链（若已安装）；Makefile 会自动检测，否则需自行安装并设置 `CROSS`。
 
-3. Windows 把这两个目录加到 PATH，在 `src/` 里运行 `make`：
+   `make` 会检查镜像是 CK803S 代码，否则报错停下（`make check-cpu`）：没有 `csky-elfabiv2-gcc` 驱动的工具链会丢掉
+   `-mcpu` 和 multilib，链上 ck810 的 libc，电台启动不了。`ALLOW_WRONG_CPU=1` 把检查降为警告（确有其他目标时用）。
+
+3. 把这两个目录加到 PATH，在 `src/` 里运行 `make`：
 
    ```powershell
    $env:PATH = "$PWD\toolchain\MinGW\csky-elfabiv2-tools\bin;$PWD\toolchain\MinGW\msys\1.0\bin;$env:PATH"
@@ -81,6 +83,26 @@ DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](d
 输出 `src/build/opendmr.bin`（另有 `.elf`、`.map`，和带原厂升级模式文件头的 `opendmr_BFUV32.bin`）。
 声码器由 `src/Makefile` 直接从 `vocoder/c/ambe/` 编进来。中文字库文件：`py tools/fonts/mkfont_pack.py` → `tools/fonts/build/cjk.bin`；语言和字库由 CPS（或
 `tools/lang/lang_tool.py`）写入，见 [docs/i18n.md](docs/i18n.md)。
+
+## 测试
+
+`tests/` 里的测试用电脑上的 gcc 编译 C 测试程序并运行，不需要电台，也不在仓库里写任何文件。
+
+1. 第一次：`py -3 -m pip install pytest numpy`，再装一个电脑用的 gcc：MSYS2（<https://www.msys2.org>），在它的
+   UCRT64 终端里运行 `pacman -S mingw-w64-ucrt-x86_64-gcc`（会自动找到 `C:\msys64\ucrt64\bin\gcc.exe`；
+   要用别的 gcc，设 `$env:GCC`）。Ubuntu：`sudo apt install gcc python3-pytest python3-numpy`；macOS：`xcode-select --install`。
+
+2. 在仓库根目录：
+
+   ```powershell
+   py -3 -m pytest                    # 全部测试（Linux、macOS：python3 -m pytest）
+   py -3 -m pytest -k sms             # 只跑名字里有 "sms" 的
+   py -3 -m pytest tests\firmware     # 只跑一个目录
+   ```
+
+在这台电脑上跑不了的测试（没有 gcc、没有 numpy、没有取 `p25` 子模块）会跳过，最后的汇总写明缺什么、怎么装。
+设 `$env:OPENDMR_REQUIRE = "all"`（或 `gcc,numpy` 这样的列表）时这些算失败，给不允许靠跳过通过的 CI 用。
+`tools\radio_fsm\run.py` 这类脚本照样可以单独运行。
 
 ## 刷机（开发时）
 

@@ -67,7 +67,8 @@ void trx_idle(void);          // neither receive nor transmit (the audio muted)
 // Transmit (radioSetTx()), the frequency set before: the transmit settings, then (after the baseband) transmit on
 #define TRX_MIC_GAIN_MAX 31
 // FM: the mic sensitivity, 0 .. 31 (settings.mic_gain_fm, 26 the stock default)
-void trx_set_volume(uint8_t rx_volume); // the analog receive level (0x48), 0 - 15
+// The analog receive level (0x48), 0 - 15: only the boards with a volume pot on the ADC implement it (trx.c)
+void trx_set_volume(uint8_t rx_volume);
 void trx_set_mic_gain(uint8_t gain);
 void trx_transmit_prepare(void);
 void trx_transmit(bool wide);
@@ -83,7 +84,7 @@ void trx_tx_tail_end(void);                   // after the transmission
 void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide); // FFSK 1200 / 1800 Hz (MDC1200), waits till sent
 void trx_af_out(bool on);     // the receive audio out (the squelch)
 
-// Signal and noise, raw (RSSI 0x67 / 2, noise 0x65 low byte); from RAM, in a critical section a register
+// Signal and noise, raw (RSSI 0x67 / 2, noise 0x65 low byte); in a critical section a register
 void trx_read_signal(uint8_t *signal, uint8_t *noise);
 
 void trx_set_rx_tone(uint16_t tone); // CODEPLUG_CSS_NONE: off

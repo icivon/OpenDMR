@@ -4,7 +4,6 @@ __pycache__/
 dist/
 nxdn/data/
 tmp/
-.codebuddy/
 ysf/data/
 ysf/c/*.exe
 dstar/data/

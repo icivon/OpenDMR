@@ -187,20 +187,13 @@ static bool RAM_CODE refill(void)
         }
         if (agc != 0) {
             sample = (sample * agc_gain) / AGC_GAIN_ONE;
-        }
-        // The volume knob, applied to the decoded PCM as well: the DAC gain alone was not enough on this board, the
-        // digital modes stayed loud with the knob at minimum (2026-11-28). 100 % is unity (1 % steps)
-        {
-            uint8_t vol = modem_rx_volume();
-
 #if BOARD_VOLUME_POT
-            sample = (sample * (int32_t)vol) / 100; // the DM-36's level is a percentage (1 % steps)
-#else
-            sample = (sample * (int32_t)vol) / 15;
+            // The volume knob, applied to the decoded PCM as well: the DAC gain alone was not enough on this board, the
+            // digital modes stayed loud with the knob at minimum (2026-11-28). 100 % is unity (1 % steps)
+            sample = (sample * (int32_t)modem_rx_volume()) / 100;
 #endif
+            sample = (sample > 32767) ? 32767 : ((sample < -32768) ? -32768 : sample);
         }
-
-        sample = (sample > 32767) ? 32767 : ((sample < -32768) ? -32768 : sample);
         *(SOUNDBUFRX + i) = (uint8_t)sample;
         *(SOUNDBUFRX + i + 1) = (uint8_t)((uint16_t)sample >> 8);
     }
