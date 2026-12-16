@@ -227,6 +227,13 @@ static const iconArt_t ICONS[ICONS_COUNT] FLASH_CONST = {
       "       ## ##  ", "============= ", "       ## ##  ", "    ## ## ##  ", "    ## ## ##  ", "    ## ## ##  ",
       " ## ## ## ##  ", " ## ## ## ##  ", " ## ## ## ##  ", "              ", "              ",
       "              "}},
+    {// ICONS_APRS: map pin, filled (an APRS station heard)
+     20,
+     {"                    ", "     ########       ", "   ############     ", "  ##############    ",
+      "  #####    #####    ", " #####      #####   ", " #####      #####   ", " #####      #####   ",
+      "  #####    #####    ", "  ##############    ", "   ############     ", "    ##########      ",
+      "     ########       ", "      ######        ", "       ####         ", "        ##          ",
+      "                    ", "                    "}},
 #if defined(BOARD_DM36)
     {// ICONS_BLUETOOTH: the standard Bluetooth logo (bind rune), for the DM-36's LytLink menu
      20,
@@ -240,12 +247,16 @@ static const iconArt_t ICONS[ICONS_COUNT] FLASH_CONST = {
 
 int32_t icons_draw(int32_t x, int32_t y, icons_id_t icon, theme_colour_t colour)
 {
+    return icons_draw_native(x, y, icon, theme_colour(colour));
+}
+
+int32_t icons_draw_native(int32_t x, int32_t y, icons_id_t icon, uint16_t c)
+{
     if (icon >= ICONS_COUNT) {
         return 0;
     }
 
     const iconArt_t *art = &ICONS[icon];
-    uint16_t c = theme_colour(colour);
     uint16_t accent = theme_colour(THEME_COLOUR_ACCENT);
 
     for (int32_t row = 0; row < ICONS_SIZE; row++) {

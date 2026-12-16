@@ -132,7 +132,7 @@ static void transmit(const afrx_ops_t *o, void (*send)(void))
     debug_state();
     send();
     stack_check();
-    if (!afrec_start(o->bw)) {
+    if (!afrec_start(o->bw, o->read_parts)) {
         afrx_debug[1]++;
     }
     receive_again(o);
@@ -146,7 +146,7 @@ static void task_main(void *arg)
     (void)arg;
     for (;;) {
         const afrx_ops_t *p = current;
-        vTaskDelay(pdMS_TO_TICKS((p && p->precise_clock) ? 1 : POLL_MS));
+        vTaskDelay(pdMS_TO_TICKS((p && (p->precise_clock || p->read_parts)) ? 1 : POLL_MS));
         debug_state();
         busy = true;
         const afrx_ops_t *o = current;
@@ -222,12 +222,13 @@ bool afrx_start(const afrx_ops_t *ops)
         task = xTaskCreateStatic(task_main, "afrx", STACK_WORDS, NULL, tskIDLE_PRIORITY + 3, task_stack, &task_tcb);
     }
     // the modem to FM recording first: the DMR engine stands aside from then on, then the state into the overlay
-    if (!afrec_start(ops->bw)) {
+    if (!afrec_start(ops->bw, ops->read_parts)) {
         return false;
     }
     vTaskDelay(pdMS_TO_TICKS(5));
     overlay_claim(ops->overlay);
     tx_want = false;
+    data_want = false; // a request left by the receiver before (dmr_soft.c: waiting for its repeater) is not this one's
     current = ops;
     receive_again(ops);
     running = true;
@@ -273,8 +274,11 @@ bool afrx_sample_us(uint32_t at, uint32_t *us)
     }
     afrx_clock[0] = clk_n;
     afrx_clock[1] = worst - best;
+    // at in full from the samples counted here: 2^32 Q4 is 2^28 samples (9.32 h), and 2^28 x 125 us is not a multiple
+    // of 2^32 us
+    uint64_t full = ((uint64_t)clk_samples << 4) - (uint64_t)(int64_t)(int32_t)((clk_samples << 4) - at);
     // sample i ends at (i + 1) * 125 us: the last of a half ends when the modem switches halves
-    *us = best + (uint32_t)(((uint64_t)at * 125u + 125u * 16u) >> 4);
+    *us = best + (uint32_t)((full * 125u + 125u * 16u) >> 4);
     return true;
 }
 

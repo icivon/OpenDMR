@@ -47,6 +47,7 @@ void radio_start(void); // the radio task
 // The channel to receive and transmit on (copied); the same channel again changes nothing. NULL: none (muted)
 void radio_set_channel(const codeplug_channel_t *channel);
 bool radio_get_channel(codeplug_channel_t *channel); // the channel given; false: none
+void radio_retune(void); // the channel tuned again (a new frequency correction, freq_cal.h)
 uint32_t radio_rx_frequency(void);                   // 0: no channel
 bool radio_channel_is_dmr(void);
 int radio_band_of(uint32_t frequency); // the band of the settings' squelch defaults: 0 VHF, 1 220 MHz, 2 UHF
@@ -64,11 +65,14 @@ typedef enum {
     RADIO_TX_RX_MODE,     // AM, USB, LSB: receive only
     RADIO_TX_OUT_OF_BAND, // not a frequency of the radio, or out of the band limits of the settings
     RADIO_TX_RF_NO_LOCK,  // the FD6818's synthesizer didn't lock at power on (trx_locked()): no transmitting
+    RADIO_TX_NO_CALLSIGN, // M17, YSF, D-STAR: the radio name, sent as the callsign, has no letter or digit
 } radio_tx_check_t;
 
 radio_tx_check_t radio_tx_check(void); // can the channel given transmit (the transmit screen shows why not)
 // The PTT's level: transmitting while it is on, if the channel can (the radio checks it, and refuses otherwise)
 void radio_transmit(bool on);
+struct ssb_tx_test;
+bool radio_ssb_test(const struct ssb_tx_test *test); // ssb_tx.h: an FM transmission goes on as SSB; NULL: back to FM
 void radio_transmit_plain(void); // FM without the start / end tones and MDC1200 (DTMF); radio_transmit(false) ends
 // FM transmitting: a tone (1750 Hz) or DTMF instead of the mic; 0, 0: the mic again
 void radio_tx_signal(uint16_t hz1, uint16_t hz2);
@@ -97,6 +101,15 @@ radio_result_t radio_result(radio_request_t request);
 // Refused at once while transmitting, scanning, in hotspot mode, on a receive only channel, on a frequency the radio
 // can't transmit on, or with a frame still in progress. The bits stay in use until the result isn't RADIO_PENDING.
 radio_request_t radio_aprs_send(const uint8_t *bits, uint16_t bit_count, bool baud300, uint32_t frequency);
+
+// The APRS receiver (#366, aprs_radio.c) runs on an FM channel whose APRS configuration beacons on the channel itself
+// (its frequency 0 or the channel's receive frequency), and on any FM channel while asked here: who
+// RADIO_APRS_RX_CABLE (the cable's "aprs rx on", in RAM), RADIO_APRS_RX_SATELLITE (the satellite screen: a
+// configuration named as the satellite). Not while transmitting or scanning. The speaker gets the audio through the
+// baseband meanwhile.
+#define RADIO_APRS_RX_CABLE     0x01
+#define RADIO_APRS_RX_SATELLITE 0x02
+void radio_aprs_receive(uint8_t who, bool on);
 
 // A data burst on the DMR channel (APRS over DMR: an LRRP report). The caller's functions drive the DMR engine; the
 // radio calls them in its task, after a free channel (up to 2 s), with the power, the red LED and the transmitting
@@ -151,6 +164,8 @@ bool radio_analog_muted(void);
 bool radio_is_scanning(void);
 // The scan is the dual watch's: P25 trunk following allowed in it (radio_p25_follow_allowed())
 void radio_set_dual_watch(bool on);
+// The dual watch stays on the path it is on (a signal there, the hang after it): the APRS receiver may start (#541)
+void radio_set_dual_watch_held(bool held);
 // Scanning a digital channel: the strongest reading since the last retune settled, and how many (0: none yet)
 uint8_t radio_scan_peak(uint16_t *samples);
 

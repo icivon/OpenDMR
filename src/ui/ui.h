@@ -79,6 +79,7 @@ typedef enum {
     UI_EVENT_DATA,        // what: UI_DATA_x changed
     UI_EVENT_TIMER,       // the timer of the screen (ui_timer_start())
     UI_EVENT_NOTICE,      // ui_notify(): taken by the UI task, the screens don't see it
+    UI_EVENT_BANNER,      // ui_notify_banner(): the same
 } ui_event_type_t;
 
 // What changed, for UI_EVENT_DATA
@@ -112,7 +113,7 @@ typedef struct {
 
 typedef struct {
     void (*enter)(void *arg);             // pushed (arg), or back on top (arg NULL); may be NULL
-    void (*leave)(void);                  // popped or covered; may be NULL
+    void (*leave)(void);                  // popped or covered; covered, then again by ui_home(); may be NULL
     bool (*handle)(const ui_event_t *ev); // true: draw the screen again
     void (*draw)(void);                   // the whole screen, into the frame buffer
     // The channel the radio is on, made from the screen's data as they are now; NULL (most screens): the one of the
@@ -128,6 +129,7 @@ void ui_set_event_hook(bool (*hook)(const ui_event_t *ev));
 
 bool ui_post(const ui_event_t *ev); // from a task
 bool ui_post_from_isr(const ui_event_t *ev);
+extern volatile uint32_t ui_post_drops; // posts refused: the queue full
 
 void ui_push(const ui_screen_t *screen, void *arg);
 // As ui_push(), opened from a menu item: its icon (icons.h) on the screen's title (bars_draw_title())
@@ -136,6 +138,8 @@ void ui_push_titled(const ui_screen_t *screen, void *arg, uint8_t icon);
 void ui_pop(void);
 void ui_replace(const ui_screen_t *screen, void *arg);
 void ui_home(void);
+// In a screen's leave(): its level is taken off (popped, replaced, or under the top one by ui_home()), not covered
+bool ui_removing(void);
 // fn(arg) done as by the screen under the one on top (the dual watch over the channel or VFO screen gives it the keys
 // of its selected path): the top one is left and taken off meanwhile, then put back without its enter when the same
 // screen is under it again with nothing over it and keep() says so. true: put back (it goes on: its timer, ...);
@@ -179,6 +183,12 @@ bool ui_notify(text_id_t line1, text_id_t line2, ui_notice_kind_t kind, uint32_t
 // the same with a text of its own as line2 (a caller's name: copied, UI_NOTICE_TEXT_MAX octets of it)
 #define UI_NOTICE_TEXT_MAX 47
 bool ui_notify_text(text_id_t line1, const char *line2, ui_notice_kind_t kind, uint32_t ms);
+// A banner above the bottom bar over whatever screen is on top, for news that needs no answer (an APRS station
+// heard): title bold, right (short) on its right in blue, line under them (widgets.h card_banner_draw()). It closes by
+// itself after ms, or at the user's next key or knob step, which still goes to the screen as if it were not there. A
+// new one replaces it; a notice shows over it. From any task; each text copied, UI_BANNER_TEXT_MAX octets of it.
+#define UI_BANNER_TEXT_MAX 47
+bool ui_notify_banner(const char *title, const char *right, const char *line, uint32_t ms);
 // notice.c, by the UI task; line2_text: the text of line2 when not NULL (line2 then ignored)
 void ui_notice_draw(text_id_t line1, text_id_t line2, const char *line2_text, ui_notice_kind_t kind);
 // The left key on a notice of that kind: it closes it and does action (the UI task; NULL: none, as any key); while it

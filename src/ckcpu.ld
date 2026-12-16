@@ -181,6 +181,12 @@ SECTIONS
 		. = ALIGN(0x4) ;
 		__m17_ram_end = . ;
 	}
+	/* The APRS receiver (services/aprs_radio.c, OVERLAY_APRS): no code in the overlay, the whole RAM its state */
+	.aprs_rx ADDR(.vocoder_overlay) (NOLOAD) : {
+		*(.aprs_bss*)
+		. = ALIGN(0x4) ;
+		__aprs_ram_end = . ;
+	}
 	/* The software receivers' state that goes with the vocoder (NXDN, DMR, YSF, D-STAR: services/afrx.c runs one at a time): after
 	   the vocoder's own RAM, both at the same address, valid while the AMBE overlay is claimed; not loaded (each
 	   receiver sets its own up). */
@@ -188,10 +194,16 @@ SECTIONS
 	.dmrs_rx __vocoder_ram_end (NOLOAD) : { *(.dmrs_bss*) }
 	.ysf_rx __vocoder_ram_end (NOLOAD) : { *(.ysf_bss*) }
 	.dstar_rx __vocoder_ram_end (NOLOAD) : { *(.dstar_bss*) }
+	.ssb_rx __vocoder_ram_end (NOLOAD) : { *(.ssbr_tap_bss*) __ssb_tap_in_end = . ; *(.ssbr_bss*) }
+	/* Freq calibration's FFT (services/freq_cal.c) shares ssb_radio_tap_in, the first thing in .ssb_rx: the SSB
+	   receiver writes it only while recording, and freq_cal_screen.c runs the estimate between recordings */
+	.fcal_rx __vocoder_ram_end (NOLOAD) : { *(.fcal_bss*) }
+	ASSERT(ADDR(.fcal_rx) + SIZEOF(.fcal_rx) <= __ssb_tap_in_end, "freq calibration's FFT runs past ssb_radio_tap_in")
 	ASSERT(ADDR(.nxdn_rx) + SIZEOF(.nxdn_rx) <= 0x00057000, "the NXDN receiver's RAM runs into the start stack")
 	ASSERT(ADDR(.dmrs_rx) + SIZEOF(.dmrs_rx) <= 0x00057000, "the DMR receiver's RAM runs into the start stack")
 	ASSERT(ADDR(.ysf_rx) + SIZEOF(.ysf_rx) <= 0x00057000, "the YSF receiver's RAM runs into the start stack")
 	ASSERT(ADDR(.dstar_rx) + SIZEOF(.dstar_rx) <= 0x00057000, "the D-STAR receiver's RAM runs into the start stack")
+	ASSERT(ADDR(.ssb_rx) + SIZEOF(.ssb_rx) <= 0x00057000, "the SSB receiver's RAM runs into the start stack")
 	__vocoder_flash_start = LOADADDR(.vocoder_overlay);
 	__p25_flash_start = LOADADDR(.p25_overlay);
 	__m17_flash_start = LOADADDR(.m17_overlay);
@@ -204,6 +216,7 @@ SECTIONS
     ASSERT(__vocoder_ram_end <= __update_area_end, "The vocoder does not fit in its RAM")
     ASSERT(__p25_ram_end <= __update_area_end, "The P25 decoder does not fit in its RAM")
     ASSERT(__m17_ram_end <= __update_area_end, "The M17 receiver does not fit in its RAM")
+    ASSERT(__aprs_ram_end <= __update_area_end, "The APRS receiver does not fit in its RAM")
     ASSERT(__update_area_end <= _estartstack - 0x1000, "The update area leaves less than 4 KB for the start stack")
     ASSERT(__vocoder_ram_end <= _estartstack - 0x1000, "Our vocoder leaves less than 4 KB for the start stack")
 }

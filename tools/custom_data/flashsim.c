@@ -12,6 +12,7 @@
 uint8_t flashsim_memory[FLASH_SIZE];
 unsigned flashsim_erases, flashsim_pages;
 int flashsim_ops_left = -1;
+void *flashsim_task;
 static uint8_t command;
 static uint32_t address;
 static bool enabled;
@@ -97,6 +98,7 @@ BaseType_t xTaskGetSchedulerState(void) { return taskSCHEDULER_NOT_STARTED; }
 QueueHandle_t xQueueCreateMutexStatic(const uint8_t type, StaticQueue_t *q) { (void)type; return (QueueHandle_t)q; }
 BaseType_t xQueueTakeMutexRecursive(QueueHandle_t m, TickType_t t) { (void)m; (void)t; assert(false); return pdFALSE; }
 BaseType_t xQueueGiveMutexRecursive(QueueHandle_t m) { (void)m; assert(false); return pdFALSE; }
+TaskHandle_t xTaskGetCurrentTaskHandle(void) { return (TaskHandle_t)flashsim_task; }
 void vPortEnterCritical(void) {}
 void vPortExitCritical(void) {}
 

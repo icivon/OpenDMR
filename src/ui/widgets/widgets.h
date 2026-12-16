@@ -37,12 +37,14 @@
 #include "theme.h"
 #include "framebuffer.h"
 #include "font.h"
+#include "layout_fit.h"
 
 // Building blocks of the screens (docs/ui-design.md, 5 and 6.5). They only draw what they are given, in LCD pixels;
 // the screens collect the radio data. Areas of the screen:
 #define WIDGET_STATUS_BAR_HEIGHT 32 // y 0 .. 31, then a 2 px line
 #define WIDGET_MAIN_TOP          34
 #define WIDGET_BOTTOM_BAR_TOP    282 // 2 px line, then the bar down to 319
+#define WIDGET_HINT_BAR_TOP      290 // the hint bar (bars_draw_keys(), bars_draw_hints()): the mode bar's band to 319
 #define WIDGET_MARGIN            12  // left and right
 
 // ---- Cards (card.c): the true colour style (docs/ui-design.md) ----
@@ -55,6 +57,9 @@
 #define WIDGET_CHIP_HEIGHT 24
 
 // A card over rows [y0, y1) between the safe margins; edge: its colour edge (native colour), or none
+// The display style (Display options, #368): classic (the controls as up to 0.11), else colour; each control that
+// has both asks it
+bool widgets_classic(void);
 void card_draw(int32_t y0, int32_t y1, int32_t radius, bool has_edge, uint16_t edge);
 // The same at any x and width (a bubble, a box on a page)
 void card_box_draw(int32_t x, int32_t y, int32_t w, int32_t h, int32_t radius, bool has_edge, uint16_t edge);
@@ -82,12 +87,53 @@ void card_draw_faded(int32_t y0, int32_t y1, int32_t radius, bool has_edge, uint
 #define CARD_EDGE_DIM 160 // of 256: the edge of a card not selected toward the card's face
 // An edge colour dimmed: the card of the two that the keys don't change (the VFO's receive or transmit frequency)
 uint16_t card_edge_dimmed(uint16_t edge);
+
+// A banner above the bottom bar (ui_notify_banner()): a white card, a blue badge with a map pin, title bold on the
+// left, right in blue on the right (whole), line dim under them; each cut to its room
+void card_banner_draw(const char *title, const char *right, const char *line);
+
+// A card y .. y + h - 1 with a compass on the left, its arrow to bearing (degrees, 0 north), distance large on the
+// right and direction under it (an APRS station: aprs_station.c)
+void compass_card_draw(int32_t y, int32_t h, uint16_t bearing, const char *distance, const char *direction);
+// A card y0 .. y1 - 1 with text wrapped on its lines (at a space when the line has one, else at any character), as
+// many as fit; the rest left out
+void note_card_draw(int32_t y0, int32_t y1, const char *text);
+// The scan's card (channel and VFO screens, instead of the TX frequency): its colour edge and title, an arrow after
+// the title (the direction), the keys' hint under it after up / down marks, a text on the right of the title line, the
+// time left of a pause along its foot. Lower than 40 px: the title line only
+typedef struct {
+    theme_colour_t colour; // the edge and the title
+    const char *title;
+    int8_t arrow;       // after the title: 1 up, -1 down, 0 none
+    const char *hint;   // NULL: none
+    const char *right;  // NULL: none
+    int16_t bar;        // the time left, 0 - 1000; -1: none
+} scan_card_t;
+void scan_card_draw(int32_t y, int32_t h, const scan_card_t *card);
 // A chip (a rounded label on a tint of colour) at x, y; strong: the text (and icon) in colour, else in the label
 // colour. Returns the x after it and its gap. icon: ICONS_COUNT for none
 int32_t chip_draw(int32_t x, int32_t y, const char *text, const font_t *font, theme_colour_t colour, bool strong);
 int32_t chip_draw_icon(int32_t x, int32_t y, icons_id_t icon, const char *text, const font_t *font,
                        theme_colour_t colour, bool strong);
 int32_t chip_width(icons_id_t icon, const char *text, const font_t *font); // without the gap after it
+// A row of chips (the channel and VFO screens' talk group, tone, squelch, code): left to right from x, a chip that
+// doesn't fit the width after the one before on the next line (CHIP_ROW_PITCH lower); a chip wider than the width alone
+// on its line, its text cut with "..."
+#define CHIP_ROW_MAX   4
+#define CHIP_ROW_PITCH (WIDGET_CHIP_HEIGHT + 4)
+typedef struct {
+    icons_id_t icon; // ICONS_COUNT: none
+    const char *text;
+    theme_colour_t colour;
+    bool strong; // as chip_draw()
+} chip_t;
+typedef struct {
+    chip_t chip[CHIP_ROW_MAX];
+    uint8_t count;
+} chip_row_t;
+void chip_row_add(chip_row_t *row, icons_id_t icon, const char *text, theme_colour_t colour, bool strong);
+int chip_row_lines(const chip_row_t *row, const font_t *font, int32_t width); // 0: no chip
+void chip_row_draw(const chip_row_t *row, int32_t x, int32_t y, int32_t width, const font_t *font);
 // A mode's name (codeplug_mode_name()) on a box of the accent colour, small corners as the chips', as wide for every
 // mode (what follows it doesn't move when it changes): the bottom bar, the dual watch. Returns the x after it
 int32_t mode_box_draw(int32_t x, int32_t y, int32_t h, const char *mode, const font_t *font);
@@ -123,7 +169,8 @@ typedef struct {
     icons_id_t icon;
 } bars_status_t;
 
-// On the right, from the services: the battery, and the time (the battery percentage when there is no clock)
+// From the services: the time on the left (once the clock is set), the battery and its percentage on the right (the
+// percentage left out when that alone makes room for item2)
 void bars_draw_status(const bars_status_t *data);
 // The keypad locked (lock_screen.c): a padlock on every status bar, amber (left of the GPS pin) while it is
 void bars_set_locked(bool locked);
@@ -146,6 +193,20 @@ const char *bars_power_label(int level);
 
 // The soft keys' bar instead: what the left (Menu / OK) and right (Home / Back) keys do here
 void bars_draw_keys(const char *left, const char *right); // NULL: nothing for that key
+// The hint bar (rows WIDGET_HINT_BAR_TOP ..): up to three keys and what they do, on the left, in the middle and on the
+// right (NULL, or a NULL action: nothing there). bars_draw_keys() is the menu key on the left and the back key on the
+// right
+typedef enum {
+    BARS_KEY_ARROWS = 0, // the four arrows' mark
+    BARS_KEY_KNOB,       // the knob's mark
+    BARS_KEY_MENU,       // the menu key (left)
+    BARS_KEY_BACK        // the back key (right)
+} bars_key_t;
+typedef struct {
+    bars_key_t key;
+    const char *action;
+} bars_hint_t;
+void bars_draw_hints(const bars_hint_t *left, const bars_hint_t *middle, const bars_hint_t *right);
 // Or a message across it, centred, in colour (the CPS: keep the cable in)
 void bars_draw_message(const char *message, theme_colour_t colour);
 
@@ -158,6 +219,7 @@ typedef struct {
     uint8_t removed; // CHANNEL_PANEL_x rows left out (an option hides them): their room goes to the name
     const char *frequency;    // receive, e.g. "438.50000" ("MHz" and the RX label drawn after)
     const char *tx_frequency; // transmit, e.g. "433.50000", or "--" (receive only); NULL: no line
+    const scan_card_t *scan;  // the scan's card in the transmit frequency's place; NULL: none
     icons_id_t line_icon;  // ICONS_COUNT: none (no line either, unless line_right)
     const char *line_text;
     const char *line_detail; // after line_text, in the label colour; NULL: none
@@ -231,10 +293,10 @@ void s_meter_draw_bar(int32_t x, int32_t y, int32_t w, int32_t h, const s_meter_
 // The bar upright, lit from the bottom (the satellite pass: beside the satellite's look)
 void s_meter_draw_column(int32_t x, int32_t y, int32_t w, int32_t h, const s_meter_data_t *data);
 
-// ---- List: title bar, rows of an icon, a name and a value (menus, settings) ----
-#define LIST_VIEW_ROWS       7 // rows on the screen, the selected one in the middle (OpenGD77 menus)
-#define LIST_VIEW_ROW_HEIGHT 34
-#define LIST_VIEW_TOP        38
+// ---- List: title bar, rows of a number, a name and a value (menus, settings) ----
+#define LIST_VIEW_ROWS       9 // rows on the screen, the selected one in the middle (OpenGD77 menus)
+#define LIST_VIEW_ROW_HEIGHT 28 // 9 rows end at 286: the hint bar under them
+#define LIST_VIEW_TOP        34
 
 #define LIST_VIEW_ROWS2       5 // two-line rows (e.g. last heard) between the title and the soft keys
 #define LIST_VIEW_ROW2_HEIGHT 44
@@ -250,13 +312,14 @@ typedef struct {
                      // text when it is the length); 0: no cursor
     bool small_value; // the value a size smaller (a list of long values: key combinations)
     bool swatch;     // a colour box on the right (after the value): a frame, filled by list_view_fill_swatch()
-    bool adjustable; // LEFT / RIGHT change the value: selected, it gets arrows on its sides (a value "N%": a bar
-                     // before it, whatever the list)
+    bool adjustable; // LEFT / RIGHT and the knob change the value (the hint bar says so: the list's own)
     bool is_bool;    // the value is a bool variable's: shown as a switch while it is On or Off (not N/A ...)
-    bool changed;    // changed, not confirmed yet (OK / Cancel): in the accent colour
+    uint8_t number;  // shown before the name (the digit keys jump to it: list_digit_jump()); 0: none
 } list_view_row_t;
 
 void list_view_draw_row(int32_t row, const list_view_row_t *data);  // row 0 (top) .. LIST_VIEW_ROWS - 1
+// The same row at y (rows y .. y + LIST_VIEW_ROW_HEIGHT - 1) on a screen of its own layout; separator: the line under
+void list_view_draw_row_at(int32_t y, const list_view_row_t *data, bool separator);
 // The swatch of a row in any colour (native format), drawn after the row
 void list_view_fill_swatch(int32_t row, uint16_t colour);
 // Two-line row: name, sub under it, value right aligned on the middle; rows y .. y + LIST_VIEW_ROW2_HEIGHT - 1
@@ -264,6 +327,34 @@ void list_view_fill_swatch(int32_t row, uint16_t colour);
 void list_view_draw_row2(int32_t y, const list_view_row_t *data);
 // Text under the title (results, confirmations, empty list): up to two lines, left aligned; NULL: no line
 void list_view_draw_text(const char *line1, const char *line2, theme_colour_t colour);
+
+// ---- Grid view (grid_view.c): tiles of a label over a value, GRID_VIEW_COLUMNS a row, GRID_VIEW_ROWS rows shown ----
+#define GRID_VIEW_COLUMNS     3
+#define GRID_VIEW_ROWS        4
+#define GRID_VIEW_TILE_HEIGHT 51 // a label over a value: both 17 px in Chinese
+#define GRID_VIEW_LEFT        3
+#define GRID_VIEW_WIDTH       234 // the tiles' and the boxes' over them (GRID_VIEW_COLUMNS tiles of 76 px, 3 px apart)
+
+typedef struct {
+    const char *label;
+    const char *value; // NULL: none
+    bool selected;
+    bool dimmed;
+    bool is_bool;   // the value is a bool variable's: a switch while it is On or Off
+    bool is_action; // the menu key does something (a chevron after the value)
+} grid_view_cell_t;
+
+// The first row shown with row (0 ..) of rows selected, first shown before: it scrolls only when row is out of view
+int grid_view_first_row(int first, int row, int rows);
+// Where a tile goes: at row (of those shown), column, span columns wide, in the grid starting at y top
+void grid_view_place(int32_t top, int row, int column, int span, int32_t *x, int32_t *y, int32_t *w);
+// A tile there
+void grid_view_draw_cell(int32_t x, int32_t y, int32_t w, const grid_view_cell_t *cell);
+// A box as a tile's (the frequency cards over the grid): the card's face, selected: tinted toward the accent colour
+// in an accent frame
+void grid_view_draw_box(int32_t x, int32_t y, int32_t w, int32_t h, bool selected);
+// Under the tiles: up and down marks, lit when there are rows that way (none when all the rows are shown)
+void grid_view_draw_scroll(int32_t top, int first_row, int rows);
 
 // ---- Digit entry: a number typed on the keypad, large (docs/manual number-entry.png) ----
 #define DIGIT_ENTRY_MAX 8
@@ -277,14 +368,20 @@ typedef struct {
     uint8_t dot_after;  // digits before the decimal point, 0: no point
     bool zero_fill;     // the value counts the digits not entered as zeros (a frequency)
     bool ok_on_release; // the left key sets on its release (else on its press)
+    bool hex;           // hexadecimal: 2 and 3 tapped again within DIGIT_ENTRY_TAP_MS give A B C, D E F (the letters on
+                        // the keys); the screen passes its UI_EVENT_TIMER on (the tapped digit taken)
+    uint8_t tapping;    // hex: the key being tapped + 1, 0: none
 } digit_entry_t;
+
+#define DIGIT_ENTRY_TAP_MS 1000 // as the names' (text_entry.h)
 
 bool digit_entry_active(const digit_entry_t *entry);
 void digit_entry_stop(digit_entry_t *entry);
 uint32_t digit_entry_value(const digit_entry_t *entry);
 // A key: a digit pressed is added (it starts the entry: the caller filters the digits that can't start one); while
 // entering, LEFT deletes, the left key or the last digit gives the number to set() (refused: the last digit is taken
-// back), the right key's release cancels. true: handled; false: not one of these keys
+// back), the right key's release cancels. hex: a digit tapped on 2 or 3 is taken by the time (UI_EVENT_TIMER), another
+// key or the left key; true: handled; false: not one of these keys
 bool digit_entry_handle(digit_entry_t *entry, const ui_event_t *ev, digit_entry_set_t set);
 // The digits entered, then unlit zeros, the next one underlined; font_roboto44_bold from x, y
 void digit_entry_draw(const digit_entry_t *entry, int32_t x, int32_t y);

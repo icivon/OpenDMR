@@ -43,6 +43,7 @@
 #include "hw.h"
 #include "hal.h"
 #include "leds.h"
+#include "extra_options.h"
 #include "trx.h"
 #include "modem.h"
 #include "settings.h"
@@ -53,10 +54,13 @@
 #include "dmr.h"
 #include "p25_radio.h"
 #include "nxdn_radio.h"
+#include "aprs_radio.h"
+#include "aprs.h"
 #include "m17_radio.h"
 #include "ysf_radio.h"
 #include "dstar_radio.h"
 #include "dmr_soft.h"
+#include "ssb_radio.h"
 #include "radio_internal.h"
 
 #define TUNE_SETTLE_MS 20 // after a channel change the FD6818 noise reading is low a moment: no squelch opening
@@ -64,14 +68,20 @@
 
 #define SQUELCH_MAX        70
 #define SQUELCH_STEP       3
+#define SQUELCH_STEEP_TO   13 // 60 %: 3 a step up to it (noise 34), then SQUELCH_TIGHTEST
+#define SQUELCH_TIGHTEST   32 // a strong signal's speech reads up to it: tighter, the speaker breaks up
 #define SQUELCH_HYSTERESIS 3
+#define SQUELCH_OPEN_READS  2  // readings under the level in a row that open it: not one dip of the noise (#473); one
+                               // while scanning: a step (30 ms by default) has time for one reading after the settle
+                               // only, the scan went past every signal (#515)
+#define SQUELCH_CLOSE_READS 2  // over the level and the hysteresis in a row that close it: not a loud word
+#define SQUELCH_FAST_CLOSE  15 // this far over them: closed at once (the carrier gone), no tail
 #define SQUELCH_OPEN       256 // over any noise reading: always open
 #define RSSI_SQUELCH_MIN_DBM (-128)
 #define RSSI_SQUELCH_STEP    3
 #define CSS_HOLD           6 // checks a receive tone may be missing before the speaker closes
-// AM and SSB: how long the signal stays under the closing level before the squelch closes. The RSSI follows the
-// modulation: AM's envelope dips on deep modulation and fades, SSB has no carrier and drops to the noise between words
-#define SQUELCH_HOLD_AM_MS  200
+// SSB: how long the signal stays under the closing level before the squelch closes (no carrier: the RSSI drops to the
+// noise between words). AM closes by the noise, as FM (squelch_check())
 #define SQUELCH_HOLD_SSB_MS 500
 #define SIGNAL_SAMPLES     10
 #define SIGNAL_MOVE        2 // the shown signal follows the average when it moved this much
@@ -100,6 +110,8 @@ static volatile uint8_t noise_raw = 255;
 static uint8_t samples[SIGNAL_SAMPLES];
 static uint8_t sample_index = 0;
 static bool samples_empty = true; // tuned: the next reading fills them all
+#define DMR_PEAK_SAMPLES 4        // dmr_signal()
+static uint8_t dmr_recent[DMR_PEAK_SAMPLES]; // dmr_signal()'s last readings, cleared with the channel
 static volatile uint8_t signal_shown = 0;
 #if BOARD_VOLUME_POT
 static TickType_t last_signal_post; // the UI's redraw of the meter is rate-limited
@@ -113,10 +125,11 @@ bool is_fm(void)
     return rs.has_channel && (rs.channel.mode == CODEPLUG_MODE_FM);
 }
 
-// FM, AM, USB, LSB: the FD6818 demodulates, the speaker from its audio output
+// FM, AM, USB, LSB: the FD6818 demodulates, the speaker from its audio output (USB / LSB through the CPU: not, they
+// go as the software receivers do, ssb_radio.c)
 bool is_analog(void)
 {
-    return rs.has_channel && codeplug_mode_is_analog(rs.channel.mode);
+    return rs.has_channel && codeplug_mode_is_analog(rs.channel.mode) && !ssb_radio_wanted(rs.channel.mode);
 }
 
 static trx_demod_t demod_of(uint8_t mode)
@@ -136,11 +149,18 @@ int radio_band_of(uint32_t frequency)
 }
 
 // The noise level a squelch setting opens under (trxCheckAnalogSquelch()); level 1 (0 %): open whatever the noise, as
-// on most radios (the noise reading is 8 bits, so it never reaches the level and the hysteresis over it)
+// on most radios (the noise reading is 8 bits, so it never reaches the level and the hysteresis over it).
+// Measured on the FD6818 (#473, HackRF): no signal 60-70, then about 1 a dB lower as a signal rises; a strong carrier
+// 16, a strong signal with a 1 kHz tone at 2.5 kHz deviation 28-32 (the modulation counts as noise). 3 a step up to
+// 60 % (34; 10 %: 64, a very weak signal opens it); past it 3 a step went under 32 (from 75 %: never open), so 65 to
+// 100 % are the tightest that still holds a strong signal's speech
 static int noise_level(int sql)
 {
     if (sql <= 1) {
         return SQUELCH_OPEN;
+    }
+    if (sql > SQUELCH_STEEP_TO) {
+        return SQUELCH_TIGHTEST;
     }
     return SQUELCH_MAX - ((sql - 1) * SQUELCH_STEP);
 }
@@ -194,6 +214,7 @@ void lna(bool on, uint32_t frequency)
 // digital channel the switch is high for it (radio_broadcast_amp())
 static volatile bool beep_path = false; // the audio switch to the baseband for a beep
 static volatile bool audio_sw_fm = false;
+static volatile bool aprs_low = false; // the APRS receiver has the switch low (aprs_gate())
 static volatile bool audio_sw_broadcast = false;
 #if BOARD_VOLUME_POT
 // The volume knob's level: the analog receive level (0x48) and, through modem_set_rx_volume(), the digital modes' PCM
@@ -231,12 +252,6 @@ bool radio_analog_muted(void)
 {
     return rx_vol_set && (rx_vol_target == 0);
 }
-
-// The FM noise reading at the squelch edge moves by several counts from one check to the next (25 ms): a state has
-// to hold for two checks before it flips, or the squelch, the LED and the screen flickered with nothing on the air
-#define SQUELCH_FLAP 2
-static uint8_t squelch_low;  // checks in a row under the opening level
-static uint8_t squelch_high; // checks in a row over the closing level
 
 static void apply_knob_volume(uint8_t level)
 {
@@ -276,6 +291,147 @@ static void RAM_CODE audio_amp(bool on)
     taskEXIT_CRITICAL();
 }
 
+/* The APRS receiver (#366): the FD6818's audio through the baseband (the switch low) into the modem's recording,
+   aprs_radio.c decoding it. On the channels radio.h names: the channel's rule worked out when it is set up.
+   The switch low the whole time it runs, the speaker's FM audio through the baseband too: a switch moved only when a
+   signal came cut the sound of an open squelch each time (#394, a satellite's SSTV lost). The CPU's whine on that
+   line kept low by the recording read every 1 ms and the idle task's flash reads (vApplicationIdleHook()); the speaker
+   plays the receiver's samples, what whine is left taken out (aprs_radio.c). The broadcast receiver playing has the
+   switch high (radio_broadcast_amp()): no packets meanwhile */
+
+static volatile uint8_t aprs_rx_asked; // RADIO_APRS_RX_* bits
+static bool aprs_rx_channel;           // the channel's APRS configuration beacons on it
+static uint8_t aprs_rx_config;         // the configuration last read, its beacon frequency (a satellite's Doppler
+static uint32_t aprs_rx_config_freq;   // retunes every few seconds: the codeplug not read each time)
+
+void radio_aprs_receive(uint8_t who, bool on)
+{
+    taskENTER_CRITICAL();
+    aprs_rx_asked = on ? (uint8_t)(aprs_rx_asked | who) : (uint8_t)(aprs_rx_asked & ~who);
+    taskEXIT_CRITICAL();
+    radio_wake();
+}
+
+static bool aprs_rx_rule(const codeplug_channel_t *c)
+{
+    static codeplug_aprs_config_t config; // not on the radio task's stack
+
+    if ((c->mode != CODEPLUG_MODE_FM) || (c->aprs_config_index == 0)) {
+        return false;
+    }
+    if (c->aprs_config_index != aprs_rx_config) {
+        if (!codeplug_get_aprs_config(c->aprs_config_index, &config)) {
+            return false;
+        }
+        aprs_rx_config = c->aprs_config_index;
+        aprs_rx_config_freq = aprs_config_frequency(&config);
+    }
+    return (aprs_rx_config_freq == 0) || (aprs_rx_config_freq == c->rx_freq);
+}
+
+// The FD6818's audio out with the squelch closed: muted, but on while the APRS receiver has the switch low (#393). It
+// decodes the baseband, so a muted audio out left it deaf until the squelch opened, at a high squelch level not even
+// under a strong packet; the speaker stays quiet, its amplifier off until the squelch opens
+static bool af_out_closed(void)
+{
+    return aprs_low && is_fm() && !audio_sw_broadcast;
+}
+
+#define APRS_AMP_STOP_MS    20 // the amplifier off: silent after this (BROADCAST_AMP_STOP_MS)
+#define APRS_PATH_SETTLE_MS 10 // the switch moved: the amplifier on after this (BROADCAST_PATH_SETTLE_MS)
+#define IDLE_LOAD_FLASH     0x0300C000u // the program flash (ckcpu.ld MEM0): 64 KB of it, a read every 32 bytes
+#define IDLE_LOAD_SPAN      0x10000u
+#define IDLE_LOAD_STEP      32u
+
+// The switch for the APRS receiver: low (its recording hears the FD6818, the speaker through the baseband) or high
+// (FM straight from the FD6818). Moved with the speaker's amplifier off (under it: a click), as the callers have it.
+// The broadcast receiver playing keeps it high, as radio_broadcast_amp() has it when the APRS receiver runs first
+static void aprs_path(bool low)
+{
+    if (low && !rs.broadcast_needs_amp && !audio_sw_broadcast) {
+        trx_af_out(true);
+    }
+    taskENTER_CRITICAL();
+    if (low && rs.broadcast_needs_amp) {
+        audio_sw_broadcast = true; // cleared as it stops (radio_broadcast_amp())
+    }
+    aprs_low = low;
+    audio_sw_fm = is_analog() && !low;
+    audio_switch();
+    taskEXIT_CRITICAL();
+    if (!low && is_fm() && !rs.is_transmitting) {
+        trx_af_out(rs.has_carrier);
+    }
+}
+
+// The idle task: while the speaker can play the baseband (the APRS receiver's switch low), the program flash read
+// all the time it has. The CPU's current then stays even, not in bursts at each task's wake-up, which the baseband's
+// audio line picked up as a buzz (measured: its 31.25 and 62.5 Hz pulses 25-29 dB down to 4-11 dB with the 1 ms
+// reads). configUSE_IDLE_HOOK
+void vApplicationIdleHook(void)
+{
+    static uint32_t at;
+
+    if (aprs_low && !audio_sw_broadcast) {
+        (void)*(const volatile uint32_t *)(IDLE_LOAD_FLASH + at);
+        at = (at + IDLE_LOAD_STEP) % IDLE_LOAD_SPAN;
+    }
+}
+
+// Started or stopped as the channel and the requests want it (the radio task: set up, each receive tick)
+void aprs_rx_update(void)
+{
+    // Not in a scan, but in the dual watch when it stays on the path (the 135 ms between paths too short for it)
+    bool watched = !rs.is_scanning || (rs.dual_watch && rs.dual_watch_held);
+    bool want = is_fm() && !rs.is_transmitting && watched && !aprs_tuned_away() &&
+                (aprs_rx_asked || aprs_rx_channel);
+
+    if (rs.aprs_running && aprs_radio_denoise_changed()) { // the option changed: again with it
+        aprs_rx_stop();
+    }
+
+    if (want == rs.aprs_running) {
+        return;
+    }
+    if (!want) {
+        aprs_rx_stop();
+        return;
+    }
+    rs.aprs_running = aprs_radio_start(!rs.broadcast_needs_amp && !audio_sw_broadcast);
+    if (rs.aprs_running) {
+        bool amp = rs.audio_needs_amp; // the squelch open: its sound stops while the switch moves
+
+        if (amp) {
+            audio_amp(false);
+            vTaskDelay(pdMS_TO_TICKS(APRS_AMP_STOP_MS));
+        }
+        aprs_path(true);
+        if (amp) {
+            vTaskDelay(pdMS_TO_TICKS(APRS_PATH_SETTLE_MS)); // then on again by the squelch (squelch_check())
+        }
+    }
+}
+
+// The speaker's amplifier off first, silent before the recording stops and the switch goes high: both under it were a
+// click with the squelch open, at the PTT (#394)
+void aprs_rx_stop(void)
+{
+    if (rs.aprs_running) {
+        bool amp = rs.audio_needs_amp;
+
+        if (amp) {
+            audio_amp(false);
+            vTaskDelay(pdMS_TO_TICKS(APRS_AMP_STOP_MS));
+        }
+        aprs_radio_stop();
+        rs.aprs_running = false;
+        aprs_path(false);
+        if (amp) {
+            vTaskDelay(pdMS_TO_TICKS(APRS_PATH_SETTLE_MS)); // on again by the squelch, unless the caller closes it
+        }
+    }
+}
+
 /* Receive */
 
 #if BOARD_VOLUME_POT
@@ -307,7 +463,7 @@ void post_signal(void)
 void squelch_close(void)
 {
     audio_amp(false);
-    trx_af_out(false);
+    trx_af_out(af_out_closed());
     leds_green(false);
 #if BOARD_VOLUME_POT
     if (rs.has_carrier || rs.speaker_open) {
@@ -326,10 +482,6 @@ void squelch_close(void)
 #endif
     css_missing = 0;
     signal_low = 0;
-#if BOARD_VOLUME_POT
-    squelch_low = 0;
-    squelch_high = 0;
-#endif
 }
 
 #if defined(BOARD_DM36)
@@ -343,16 +495,54 @@ void radio_tx_audio_off(void)
 }
 #endif
 
+// The standby LED (#415): with the option on, the green LED flashes STANDBY_LED_ON_MS every STANDBY_LED_EVERY_MS
+// while nothing is heard and the radio doesn't transmit. A signal owns the LED (the squelch, the voice): a flash it
+// meets is left to it
+#define STANDBY_LED_EVERY_MS 4000
+#define STANDBY_LED_ON_MS    50
+static bool standby_lit = false;
+static TickType_t standby_at = 0; // lit: when it goes dark; dark: when the next flash is due
+
+static bool rx_heard(void)
+{
+    return rs.has_carrier || rs.speaker_open || rs.audio_needs_amp;
+}
+
+static bool standby(void)
+{
+    return extra_option(EXTRA_OPTION_STANDBY_LED) && !rx_heard() && !rs.is_transmitting;
+}
+
+void standby_led_pass(void)
+{
+    TickType_t now = xTaskGetTickCount();
+
+    if (standby_lit) {
+        if ((int32_t)(now - standby_at) >= 0) {
+            standby_lit = false;
+            standby_at = now + pdMS_TO_TICKS(STANDBY_LED_EVERY_MS - STANDBY_LED_ON_MS);
+            if (!rx_heard()) {
+                leds_green(false);
+            }
+        }
+    } else if (standby() && ((int32_t)(now - standby_at) >= 0)) {
+        standby_lit = true;
+        standby_at = now + pdMS_TO_TICKS(STANDBY_LED_ON_MS);
+        leds_green(true);
+    }
+}
+
 // The squelch may open from ms on (the FD6818's noise reading is low a moment after it is set up)
 void rx_settle(uint32_t ms)
 {
     settled_at = xTaskGetTickCount() + pdMS_TO_TICKS(ms);
 }
 
-// Receive on the channel: radioSetRx(), radioSetFrequency(), radioSetIF()
+// Receive on the channel: radioSetRx(), radioSetFrequency(), radioSetIF(). NXDN96 through the 25 kHz IF bandwidth
+// (trx.c bandwidth(); it never transmits)
 void receive_on(void)
 {
-    bool wide = is_wide();
+    bool wide = is_wide() || codeplug_channel_nxdn96(&rs.channel);
 
     modem_pa_drive(0);
     gpio_output(PIN_PA_VHF, false);
@@ -383,7 +573,8 @@ void apply_channel(void)
 
 #define RETUNE_ONLY_MAX 5000 // 50 kHz (10 Hz units): farther, the whole set up (another band's LNA, calibration)
 
-// The same channel but its frequencies, a little apart (the satellites' Doppler correction, the VFO tuned)
+// The same channel but its frequencies, a little apart (the satellites' Doppler correction, the VFO tuned), and its
+// squelch level (squelch_check() reads it each time)
 static bool only_retuned(const codeplug_channel_t *next)
 {
     static codeplug_channel_t moved; // not on the radio task's stack
@@ -395,6 +586,7 @@ static bool only_retuned(const codeplug_channel_t *next)
     memcpy(&moved, &rs.channel, sizeof(moved));
     moved.rx_freq = next->rx_freq;
     moved.tx_freq = next->tx_freq;
+    moved.sql = next->sql;
     return memcmp(&moved, next, sizeof(moved)) == 0;
 }
 
@@ -433,14 +625,36 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
 
     eco_reset(); // the channel is set up receiving: the power saving starts over
 
+    bool fast = valid && rs.has_channel && (was_analog || rs.ssbs_running) && only_retuned(next);
+
+    // Only the squelch level changed (the satellite screen's knob, the quick keys): taken at the next reading, nothing
+    // set up again (that restarted the APRS receiver and its noise reduction, a noise loud for seconds: #394)
+    if (fast && (next->rx_freq == rs.channel.rx_freq) && (next->tx_freq == rs.channel.tx_freq) &&
+        (next->sql != rs.channel.sql)) {
+        rs.channel.sql = next->sql;
+        return;
+    }
+    // USB / LSB through the CPU only retuned (the VFO's knob): its oscillator moved, the receiver going on
+    if (fast && rs.ssbs_running) {
+        rs.channel.rx_freq = next->rx_freq;
+        rs.channel.tx_freq = next->tx_freq;
+        rs.channel.sql = next->sql;
+        lna(true, rs.channel.rx_freq);
+        ssb_radio_retune(rs.channel.rx_freq);
+        return;
+    }
     // An analog channel only retuned: the receiver moved as it is, the squelch and the speaker left as they are (the
     // whole set up below closed the squelch at each step: a gap and a click in a satellite's downlink every few
     // seconds, #104)
-    if (valid && rs.has_channel && was_analog && only_retuned(next)) {
+    if (fast && was_analog) {
         rs.channel.rx_freq = next->rx_freq;
         rs.channel.tx_freq = next->tx_freq;
+        rs.channel.sql = next->sql;
         lna(true, rs.channel.rx_freq);
         trx_tune(rs.channel.rx_freq);
+        trx_am_gain_reset(); // AM: the gain from the top on the new frequency
+        aprs_rx_channel = aprs_rx_rule(&rs.channel);
+        aprs_rx_update();
         return;
     }
 
@@ -448,11 +662,13 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
     if (rs.p25_running) {
         p25_radio_stop();
         rs.p25_running = false;
+        rs.p25_follow_pending = false; // the stopped receiver's request: it would move the new channel
     }
     if (rs.nxdn_running) {
         nxdn_radio_stop();
         rs.nxdn_running = false;
     }
+    aprs_rx_stop();
     if (rs.m17_running) {
         m17_radio_stop();
         rs.m17_running = false;
@@ -469,8 +685,16 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         dmr_soft_stop();
         rs.dmrs_running = false;
     }
+    if (rs.ssbs_running) {
+        ssb_radio_stop();
+        rs.ssbs_running = false;
+    }
 
     if (valid) {
+        if (!rs.has_channel || (next->rx_freq != rs.channel.rx_freq) || (next->mode != rs.channel.mode)) {
+            // not the last channel's peak in the new one's S meter (on the same frequency and mode: still its signal)
+            memset(dmr_recent, 0, sizeof(dmr_recent));
+        }
         memcpy(&rs.channel, next, sizeof(rs.channel));
     }
     rs.has_channel = valid;
@@ -523,6 +747,8 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         }
         modem_set_frequency_calibration(cal->valid, cal->osc_tune, cal->rx_adjust, factory_cal_mod_bias(rs.channel.tx_freq));
         receive_on();
+        aprs_rx_channel = aprs_rx_rule(&rs.channel);
+        aprs_rx_update();
     } else {
 #if defined(BOARD_DM36)
         // The FM audio path off (AUDIO_CONTROL bit 6): left on from an analog channel it kept the FD6818's
@@ -531,13 +757,13 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         // once a call's audio started.
         modem_fm_audio(false);
 #endif
-        // DMR (trxSetModeAndBandwidth(), trxSetFrequency()): the FD6818 DMR table the first time, the engine stopped
-        // while the frequency changes, then started on the channel
+        // DMR (trxSetModeAndBandwidth(), trxSetFrequency()): the engine stopped while the frequency changes, the
+        // FD6818 DMR table each time (as FM's above: not what the mode before left in it), then the engine started on
+        // the channel
         if (rs.dmr_running) {
             dmr_retune();
-        } else {
-            trx_set_dmr();
         }
+        trx_set_dmr();
         modem_set_frequency_calibration(cal->valid, cal->osc_tune, cal->rx_adjust, factory_cal_mod_bias(rs.channel.tx_freq));
         receive_on();
         if (rs.dmr_running) {
@@ -553,7 +779,7 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         }
         // NXDN: the DMR engine stands aside too; the modem records the discriminator (FM) for the NXDN receiver
         if (rs.channel.mode == CODEPLUG_MODE_NXDN) {
-            nxdn_radio_start();
+            nxdn_radio_start(codeplug_channel_nxdn96(&rs.channel));
             rs.nxdn_running = true;
         }
         // M17: the discriminator recorded and demodulated in software, as NXDN (m17_radio.c)
@@ -575,6 +801,11 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         if ((rs.channel.mode == CODEPLUG_MODE_DMR) && dmr_soft_wanted()) {
             dmr_soft_start();
             rs.dmrs_running = true;
+        }
+        // USB / LSB through the CPU: the same recording, the SSB demodulator's audio (ssb_radio.c)
+        if (ssb_radio_wanted(rs.channel.mode)) {
+            ssb_radio_start(rs.channel.rx_freq, rs.channel.mode == CODEPLUG_MODE_LSB);
+            rs.ssbs_running = true;
         }
     }
     vox_setup();
@@ -676,6 +907,11 @@ void radio_set_dual_watch(bool on)
     rs.dual_watch = on;
 }
 
+void radio_set_dual_watch_held(bool held)
+{
+    rs.dual_watch_held = held;
+}
+
 static bool rx_beeps(void)
 {
 #if BOARD_VOLUME_POT
@@ -719,9 +955,11 @@ void rx_beep_end_check(void)
 }
 
 // A digital channel with a signal on it (dmr_signal()): any, whatever its colour code or timeslot (the FM broadcast
-// radio makes way for it: the channel is not received while the radio plays, broadcast_check())
-#define DIGITAL_BUSY_DBM (-105)
-#define DIGITAL_FREE_DBM (-110)
+// radio makes way for it: the channel is not received while the radio plays, broadcast_check()). Measured from the
+// channel's noise floor, not in dBm: a radio's floor can sit at -107 dBm, where a fixed -105 / -110 took a noise peak
+// for a call and never saw the channel free again (#398)
+#define DIGITAL_BUSY_DB (8) // over the floor: a signal
+#define DIGITAL_FREE_DB (4) // under this again: none
 static volatile bool digital_carrier = false;
 
 bool radio_channel_busy(void)
@@ -772,15 +1010,51 @@ void broadcast_check(void)
     }
 }
 
+// The noise floor under the busy check: the lowest peak, followed down at once and up by 1 dB a second.
+// - Not up under a signal: a long call doesn't become the floor. A peak between the two levels still lifts it, or a
+//   floor taken from one low reading would hold the channel busy on noise.
+// - Taken again on another frequency only, not after a pause in the readings (another mode, the power saving): the
+//   receiver may wake under a call, which would become the floor.
+// - The readings just after the receiver was tuned or started are low (measured: 6 dB under the floor): none taken
+//   for FLOOR_SETTLE_MS. On another frequency no signal is seen meanwhile (UINT8_MAX over any peak); after a pause
+//   the floor kept still tells one at once.
+#define FLOOR_RISE_MS   1000
+#define FLOOR_SETTLE_MS 500
+#define FLOOR_PAUSE_MS  (4 * SAMPLE_MS)
+
+static uint8_t noise_floor(uint8_t peak)
+{
+    static uint8_t level;
+    static uint32_t level_freq;
+    static TickType_t read_at, tuned_at, risen_at;
+    TickType_t now = xTaskGetTickCount();
+
+    if (rs.channel.rx_freq != level_freq) {
+        level_freq = rs.channel.rx_freq;
+        level = UINT8_MAX;
+        tuned_at = now;
+    } else if ((now - read_at) >= pdMS_TO_TICKS(FLOOR_PAUSE_MS)) {
+        tuned_at = now;
+    }
+    read_at = now;
+    if ((now - tuned_at) < pdMS_TO_TICKS(FLOOR_SETTLE_MS)) {
+        // settling (then, on another frequency, the first reading is the floor: peak <= UINT8_MAX)
+    } else if (peak <= level) {
+        level = peak;
+        risen_at = now;
+    } else if ((peak < level + DIGITAL_BUSY_DB) && ((now - risen_at) >= pdMS_TO_TICKS(FLOOR_RISE_MS))) {
+        level++;
+        risen_at = now;
+    }
+    return level;
+}
+
 // DMR: the signal and the noise for the S meter and the engine's SNR check (trxGetSNRMargindBm()); the engine does
 // the rest (the green LED, the speaker). The receiver follows the timeslots: a reading in the other slot is the noise
 // floor, even under a steady carrier (measured: 120 and 85 in turn), so the S meter takes the highest of the last
 // DMR_PEAK_SAMPLES readings (100 ms at SAMPLE_MS: always one in the 30 ms slot of every 60 ms), not their average
-#define DMR_PEAK_SAMPLES 4
-
 void dmr_signal(void)
 {
-    static uint8_t recent[DMR_PEAK_SAMPLES];
     static uint8_t recent_index;
     uint8_t signal;
     uint8_t noise;
@@ -789,15 +1063,15 @@ void dmr_signal(void)
     trx_read_signal(&signal, &noise);
     signal_raw = signal;
     noise_raw = noise;
-    recent[recent_index] = signal;
+    dmr_recent[recent_index] = signal;
     recent_index = (uint8_t)((recent_index + 1) % DMR_PEAK_SAMPLES);
     for (int i = 0; i < DMR_PEAK_SAMPLES; i++) {
-        peak = (recent[i] > peak) ? recent[i] : peak;
+        peak = (dmr_recent[i] > peak) ? dmr_recent[i] : peak;
     }
     add_sample(peak);
 
-    int dbm = (int)peak - ((rs.channel.rx_freq >= UHF_FROM) ? 167 : 177);
-    bool carrier = (dbm >= DIGITAL_BUSY_DBM) || (digital_carrier && (dbm >= DIGITAL_FREE_DBM));
+    int over = (int)peak - (int)noise_floor(peak); // dB: 1 dB a unit
+    bool carrier = (over >= DIGITAL_BUSY_DB) || (digital_carrier && (over >= DIGITAL_FREE_DB));
 
     if (carrier != digital_carrier) {
         digital_carrier = carrier;
@@ -831,41 +1105,43 @@ bool rx_carrier_busy(void)
     return noise < level;
 }
 
+static uint8_t open_reads;  // squelch_check(): readings under the opening level in a row
+static uint8_t close_reads; // over the closing one
+
 void squelch_check(void)
 {
     uint8_t signal;
     uint8_t noise;
     bool fm = is_fm();
-    bool monitor = monitored(); // held open: FM over any noise reading, AM / SSB from 0
-    int level = monitor ? (fm ? SQUELCH_OPEN : 0) : (fm ? squelch_level() : rssi_squelch_level());
+    // AM by the noise as FM: its gain follows the signal (trx_am_gain_step()), the RSSI stays near one reading
+    bool by_noise = fm || (rs.channel.mode == CODEPLUG_MODE_AM);
+    uint8_t am_cut = trx_am_gain_step(); // dB the AM gain took off (0 outside AM)
+    bool monitor = monitored(); // held open: FM / AM over any noise reading, SSB from 0
+    int level = monitor ? (by_noise ? SQUELCH_OPEN : 0) : (by_noise ? squelch_level() : rssi_squelch_level());
     // the receive tone of the channel, unless the analog filter of the quick menu is "none" (trxAnalogFilterLevel)
     bool tone = fm && !monitor && (rs.channel.rx_tone != CODEPLUG_CSS_NONE) && (settings.analog_filter_level != 0);
     bool open;
     bool close;
 
     trx_read_signal(&signal, &noise);
+    signal = (uint8_t)(((signal + am_cut) > 255) ? 255 : (signal + am_cut)); // the S meter: the AM gain added back
     signal_raw = signal;
     noise_raw = noise;
     add_sample(signal);
 
-    if (fm) {
-#if BOARD_VOLUME_POT
-        // The noise reading at the edge of the squelch moves by several counts between two checks: a state holds for
-        // two checks (50 ms) before it flips
-        squelch_low = (noise < level) ? (uint8_t)(squelch_low < SQUELCH_FLAP ? squelch_low + 1 : squelch_low) : 0;
-        squelch_high = (noise > (level + SQUELCH_HYSTERESIS))
-                           ? (uint8_t)(squelch_high < SQUELCH_FLAP ? squelch_high + 1 : squelch_high)
-                           : 0;
-        open = (squelch_low >= SQUELCH_FLAP);
-        close = (squelch_high >= SQUELCH_FLAP);
-#else
-        open = (noise < level);
-        close = (noise > (level + SQUELCH_HYSTERESIS));
-#endif
+    if (by_noise) {
+        // a few readings in a row (interference dips the noise for one, a loud word lifts it), at once when it jumps
+        // far over (the carrier gone); held open (SQUELCH_OPEN) over any noise
+        open_reads = (noise < level) ? (uint8_t)((open_reads < SQUELCH_OPEN_READS) ? (open_reads + 1) : open_reads) : 0;
+        close_reads = (noise > (level + SQUELCH_HYSTERESIS))
+                          ? (uint8_t)((close_reads < SQUELCH_CLOSE_READS) ? (close_reads + 1) : close_reads)
+                          : 0;
+        open = (open_reads >= (rs.is_scanning ? 1 : SQUELCH_OPEN_READS)) || (level == SQUELCH_OPEN);
+        close = (close_reads >= SQUELCH_CLOSE_READS) || (noise > (level + SQUELCH_HYSTERESIS + SQUELCH_FAST_CLOSE));
     } else {
         // 3 dB under the opening level, and for the hold time in a row: a moment under it (a dip of the modulation, a
         // pause between words) doesn't close it
-        int hold = (codeplug_mode_is_ssb(rs.channel.mode) ? SQUELCH_HOLD_SSB_MS : SQUELCH_HOLD_AM_MS) / SAMPLE_MS;
+        int hold = SQUELCH_HOLD_SSB_MS / SAMPLE_MS; // SSB: no carrier in the pauses
 
         open = (signal >= level);
         if (signal >= (level - SQUELCH_HYSTERESIS)) {
@@ -898,18 +1174,23 @@ void squelch_check(void)
 
     bool tone_ok = !tone || trx_rx_tone_detected(rs.channel.rx_tone);
 
+    if (rs.speaker_open && !rs.audio_needs_amp) { // the APRS receiver's switch moved under it (aprs_rx_update())
+        audio_amp(true);
+    }
     if (!rs.speaker_open && tone_ok) {
         rs.speaker_open = true;
         css_missing = 0;
 #if defined(BOARD_DM36)
         // The FM audio path only for the analog modes: in a digital one the codec's playback drives the speaker, and
         // this path put the FD6818's raw discriminator on it (a loud noise under every signal, the ID and the signal
-        // meter fine)
-        if (is_analog()) {
+        // meter fine). Also skipped while the APRS receiver plays its samples (the whine out).
+        if (is_analog() && !aprs_radio_playing()) {
             modem_fm_audio(true);
         }
 #else
-        modem_fm_audio(true);
+        if (!aprs_radio_playing()) { // else the speaker plays the APRS receiver's samples (the whine out)
+            modem_fm_audio(true);
+        }
 #endif
 #if BOARD_VOLUME_POT
         // Volume 0: the AF output (0x6040) still passes the discriminator's hiss, so the amplifier is kept off too -
@@ -1043,10 +1324,17 @@ void radio_beep_amp(bool on)
 #define BROADCAST_PATH_SETTLE_MS 10
 #define BROADCAST_AMP_STOP_MS    20
 
+// The broadcast receiver is on the switch's FD6818 side: a digital channel or the APRS receiver has it low, so it goes
+// high for it, the FD6818's audio out muted (its noise would play along)
 void radio_broadcast_amp(bool on)
 {
-    if (on && rs.has_channel && !is_analog() && !audio_sw_broadcast) {
-        trx_dmr_af(false);
+    if (on && rs.has_channel && (!is_analog() || aprs_low) && !audio_sw_broadcast) {
+        aprs_radio_play(false); // the playback's path off: it holds the switch low
+        if (is_analog()) {
+            trx_af_out(false);
+        } else {
+            trx_dmr_af(false);
+        }
         taskENTER_CRITICAL();
         audio_sw_broadcast = true;
         audio_switch();
@@ -1073,6 +1361,9 @@ void radio_broadcast_amp(bool on)
         taskEXIT_CRITICAL();
         if (rs.has_channel && !is_analog()) {
             trx_dmr_af(true);
+        } else if (aprs_low && is_fm()) {
+            trx_af_out(rs.has_carrier || af_out_closed());
+            aprs_radio_play(true);
         }
 #if defined(BOARD_DM36)
     } else if (!on && rs.has_channel && is_analog()) {

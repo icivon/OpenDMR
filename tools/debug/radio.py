@@ -11,7 +11,7 @@ command, its text reply, so a test drives the radio and reads its state by words
     r.ptt(True); ...; r.ptt(False)
     r.home()                       # back to the channel or VFO screen
     r.main_menu('Scan lockouts')   # the main menu, then that row (by its name as shown), opened
-    r.quick_menu('Scan lockout')   # the quick menu, on that row
+    r.edit('Lockout')              # the editing screen (menu key held), on that tile
     r.tune(144.1)                  # VFO: the receive frequency typed in, checked
     r.wait(lambda s: s['scan'] == 'on', 3)
 
@@ -152,6 +152,13 @@ class Radio:
             self.key('red', long=True)
         return self.wait(lambda s: s['screen'] in HOME_SCREENS)
 
+    def mode(self, which):
+        """The home screen in 'channel' or 'vfo' mode, as the short red key switches it (saved with the settings)"""
+        self.home()
+        if self.state('ui')['home'] != which:
+            self.key('red')
+        return self.wait(lambda s: s['home'] == which)
+
     def row(self, name, timeout=3.0):
         """In the list on top, the selection moved to the row of that name (as shown, its language)"""
         s = self.state('ui')
@@ -165,7 +172,7 @@ class Radio:
     def main_menu(self, *rows):
         """The main menu, then each row by name opened in turn: main_menu('Options', 'Display options')"""
         self.home()
-        self.key('green', long=True)
+        self.key('green')
         s = self.wait(lambda s: s['screen'] == 'list')
         for name in rows:
             title = s.get('title')
@@ -174,12 +181,20 @@ class Radio:
             s = self.wait(lambda s: s.get('title') != title or s['screen'] != 'list')
         return s
 
-    def quick_menu(self, row=None):
-        """The quick menu of the home screen, on that row if given"""
+    def edit(self, tile=None):
+        """The editing screen of the home screen (the menu key held), on that tile if given (its name as shown;
+        'RX' / 'TX' the frequency cards). The right key walks the tiles in reading order (down keeps the column)"""
         self.home()
-        self.key('green')
-        s = self.wait(lambda s: s['screen'] == 'quick_menu')
-        return self.row(row) if row else s
+        self.key('green', long=True)
+        s = self.wait(lambda s: s['screen'] == 'channel_grid')
+        if not tile:
+            return s
+        for _ in range(int(s.get('count', '0') or 0) + 1):
+            if (s.get('row') == tile) or ((tile in ('RX', 'TX')) and s.get('row', '').startswith(tile)):
+                return s
+            self.key('right')  # a shorter settle loses moves
+            s = self.state('ui')
+        raise RuntimeError('no tile %r on the editing screen' % tile)
 
     def tune(self, mhz, attempts=3):
         """VFO: the receive frequency typed in, all its digits, again if it did not take (10 Hz units in the state);

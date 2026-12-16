@@ -32,7 +32,7 @@ radio info screens is blurred.
 
 | Key | What it does |
 |---|---|
-| **Menu key** (left, under the screen) | Menu / OK. On the main screens a **short press opens the menu of that screen** (quick menu), a **long press the main menu** |
+| **Menu key** (left, under the screen) | Menu / OK. On the main screens a **short press opens the main menu**, **holding it edits** the channel or VFO (see [3](#editing-hold-the-menu-key)) |
 | **Back key** (right, under the screen) | Back / delete a digit. **Long press: home.** On the channel screen a short press goes to the VFO, on the VFO back to the channel |
 | ▲ ▼ | Channel (channel mode), frequency (VFO), move in lists |
 | ◀ ▶ | Change the value of the selected row in lists; on the main screens the talk group (DMR) or the squelch (FM) |
@@ -41,8 +41,9 @@ radio info screens is blurred.
 | PTT | Transmit |
 | Digits, *, # | Channel numbers, frequencies, numbers; shortcuts on the main screens |
 
-The two labels of the bottom bar say what the menu key and the back key do on that screen (Select, OK, Save, Edit,
-Back, Delete, ...).
+The hint bar at the bottom follows the keys: on the left what the menu key (≡) does, in the middle the arrows (four
+small triangles), on the right the knob (a ring) or the back key, e.g. "≡ Edit · arrows Move · knob Change". Only the
+keys that do something there are shown.
 
 ### Shortcuts on the main screens (defaults)
 
@@ -78,7 +79,8 @@ on the selected path. On a digital channel a bubble says "FM, AM, SSB only".
 contact picked go back to the channel's own after another channel, the VFO, the channel details or power off; nothing
 is written into the codeplug. To change a channel for good, use the channel details (SK2 + menu key). The timeslot is
 the channel's: its own contact doesn't change it; a contact picked for now (contacts, # entry, call back, stepping
-through the TG list) brings its own timeslot. On a VFO, what the keys change is kept.
+through the TG list) brings its own timeslot. On a VFO, what the keys change is kept; a contact, TG list or timeslot
+changed in its channel details is used from then on, over a talk group picked or a timeslot set with the keys.
 
 Also: SK2 + menu key opens the channel details directly; SK2 + a digit is a quick key (see [12](#12-lock-quick-keys-key-settings)).
 
@@ -90,7 +92,9 @@ Also: SK2 + menu key opens the channel details directly; SK2 + a digit is a quic
 
 - **Status bar** (top, on the theme's band): the time and unread messages (an envelope and how many) on the left;
   the scan icon, the keypad lock, the GPS pin (when the GPS is on: dim while it searches, lit with a fix) and the
-  battery on the right. The whole bar turns green while receiving and red while transmitting, nothing else moves.
+  battery with its percentage on the right (the percentage left out only when that alone makes room for a screen's own
+  status, e.g. the GPS screen's "No fix"). The whole bar turns green while receiving and red while transmitting,
+  nothing else moves.
   The signal is on each screen's own S meter.
 - **Main area**: frequencies and channels on cards. On the channel screen the zone and position, the channel name
   (large, on a card), the receive and transmit frequencies (cards with a green / red edge on the left, larger when
@@ -99,12 +103,15 @@ Also: SK2 + menu key opens the channel details directly; SK2 + a digit is a quic
   shows the timeslot and colour code `TS1  CC1`; on lists what the two keys do.
 - **Lists** (menus, settings): the title bar shows the name and the position (`1/10`), menu items have coloured icons,
   the selected row is a faint band. On / off settings are switches; a percentage has a small bar before it; the value
-  being changed is between ‹ ›, a value changed but not confirmed yet is in the highlight colour. 7 rows a page,
+  being changed is between ‹ ›. **A change takes effect and is saved at once**: there is no OK / Cancel. 7 rows a page,
   ▲ ▼ wrap around at the ends.
 
 Colours mean something: green = receive, red = transmit, the highlight colour = selected / current, amber = warning
 (low battery, scan, timeout near). The colours themselves come from the theme (Display options → Theme); the
 screenshots here are in Deep sea.
+
+The low battery warning starts at 6.7 V (it clears at 6.9 V), before the battery runs out: a "LOW BATTERY !!!"
+notice and a beep every 2 minutes.
 
 ---
 
@@ -123,45 +130,67 @@ The radio starts in channel mode (in the VFO when it was left there).
 | Power | SK2 + ▶ ◀ |
 | Timeslot / bandwidth | * |
 | Go to the VFO | Back key |
-| Menu of the channel | Menu key |
-| Channel details | SK2 + menu key, or the first row of the menu |
+| Main menu | Menu key |
+| Edit this channel | Hold the menu key |
+| Channel details | SK2 + menu key, or the "Details ›" tile of the editing screen |
 
-### Channel quick menu (menu key)
+### Editing (hold the menu key)
 
-<img src="manual/en/channel-menu.png" alt="Channel quick menu"> <img src="manual/en/channel-menu-2.png" alt="Channel quick menu 2">
+The main screens only show the channel; **hold the menu key** and the same channel (or VFO) can be changed: its name
+with an "Edit" tag on the right, a row for the receive frequency and one for the transmit frequency, then its
+settings as tiles, 3 a row, 4 rows on the screen and more under them. The ▲ ▼ marks under the tiles say there are
+more tiles above / below (blue: more; grey: the end). The VFO's editing screen is the same.
 
-▲ ▼ choose a row, ◀ ▶ or the knob change its value (at once, to be heard); the menu key is OK: keeps the changes
-(or does the row's action) and closes the menu; the back key is Cancel: puts back the values of when the menu was
-opened and closes it. The VFO quick menu works the same.
+- **The arrows** move between the tiles: ◀ ▶ one after the other (round at the ends), ▲ ▼ up and down a column; ▲ on
+  the first row of tiles goes to the transmit frequency, again to the receive frequency.
+- **The knob** changes the selected tile, **at once** (to be heard); written into the codeplug when you leave (or at
+  power off), no OK / Cancel.
+- **The menu key** opens the tile's **value page** (below); on a tile with a **›** it does that action.
+- **The back key** goes back, held: home.
+- The frequencies: the knob on the receive frequency steps it (the transmit frequency moves with it, the same
+  offset, unless the new transmit frequency is outside every band the radio supports: then it stays), on the
+  transmit frequency picks the next repeater shift from the current offset, including one set by typing a transmit
+  frequency (from simplex when that offset is none of the shifts); the digits (or the menu key) type a frequency,
+  set after the 8th digit or with the menu key, ◀ deletes a digit, the back key cancels; a receive frequency typed
+  keeps the offset. The transmit card shows the offset on the right (e.g. `-5M`), `MHz` when it is the same.
 
-| Row | What it does |
+The tiles: power, mode, squelch, bandwidth, Tone, Tone(TX), timeslot, colour code, contact,
+TG list ... (only those of use in the channel's mode), then:
+
+| Tile | What it does |
 |---|---|
-| Dual Watch | Dual watch on / off (see [8](#8-dual-watch)) |
-| Channel details | All the settings of this channel (below) |
-| Channel --> VFO | Copy this channel into the VFO in use, then go to the VFO |
-| VFO --> Channel | Overwrite this channel with the VFO in use (asks first) |
-| Filter | Analogue tone filter: `CTCSS\|DCS` hears only signals with the right tone, `None` hears all |
-| DMR Filter | None / this talk group / this contact / the talk groups of the RX group list; also which calls P25 trunk following takes ([P25 trunk following](#p25-trunk-following)) |
+| Dual | Dual watch on / off (see [8](#8-dual-watch)) |
+| Filter | Analogue tone filter: `Tone` hears only signals with the right tone, `None` hears all |
+| DMR filt | None / this talk group / this contact / the talk groups of the RX group list; also which calls P25 trunk following takes ([P25 trunk following](#p25-trunk-following)) |
 | CC Scan | On: finds the colour code by itself (the colour code filter off) |
 | TS Filter | On: only the channel's timeslot is heard |
-| Talkaround | On a repeater channel: talk direct on the receive frequency |
-| Dist sort | Channels of the zone in order of distance from you (needs your location) |
-| Add to zone | Pick a zone, then append this channel to it (the zone itself, not All Channels) |
+| Lockout | Off / Temp / Permanent (see [7](#7-scanning)) |
+| Direct | Talkaround: on a repeater channel: talk direct on the receive frequency; not there when both frequencies are the same |
+| Dist sort | Channels of the zone in order of distance from you (needs your location; not there in All Channels) |
+| Add zone › | Pick a zone, then append this channel to it (the zone itself, not All Channels) |
+| To VFO › | Copy this channel into the VFO in use, then go to the VFO |
+| Write ch › | Overwrite this channel with the VFO in use (asks first: the menu key yes, the back key no) |
+| Details › | All the settings of this channel (below) |
+
+**The value page**: the menu key on a tile. The value now in large type, the values before and after it listed under
+it; the knob or ◀ ▶ change it (at once, as on the tiles); the menu key (OK) goes back to the tiles, the back key
+(Undo) puts back the value it had and goes back.
 
 ### Channel details
 
 <img src="manual/en/channel-details.png" alt="Channel details 1"> <img src="manual/en/channel-details-2.png" alt="Channel details 2"> <img src="manual/en/channel-details-3.png" alt="Channel details 3"> <img src="manual/en/channel-details-4.png" alt="Channel details 4">
 
 Name, receive and transmit frequencies, mode, DMR ID, colour code (the NAC on a P25 channel, the RAN on an NXDN channel, the CAN on an M17 channel, the DG-ID on a YSF channel), timeslot, TG list, contact, receive and transmit
-CTCSS/DCS, bandwidth, step, transmit timeout, Rx only, P25 trunking (a P25 control channel), zone skip, all skip, VOX, channel power, squelch, beep, eco,
+CTCSS/DCS, bandwidth, step, transmit timeout, Rx only, Trunking (P25 trunk following: a P25 control channel), Rate (NXDN48 / NXDN96, NXDN only), zone skip, all skip, VOX, power, squelch, beep, eco,
 talker alias transmit on TS1 / TS2, APRS configuration.
 
 - ▲ ▼ choose, ◀ ▶ or the knob change;
-- Frequencies and the DMR ID are typed with the digits (8 digits, ◀ deletes one); ◀ ▶ on Rx / Tx set Tx to Rx plus a
-  repeater shift;
+- Frequencies and the DMR ID are typed with the digits (8 digits, ◀ deletes one); ◀ ▶ on Rx / Tx set Tx to Rx plus the
+  next repeater shift, from the offset Tx has (as the knob on the editing screen's Tx tile);
 - Name: letters on the digit keys, ◀ ▶ move, SK2 + ◀ deletes, SK2 + ▶ inserts;
 - TG list, contact and APRS configuration are chosen by name;
-- **The menu key saves** (into the codeplug) and goes home; **the back key leaves without saving**.
+- **A change takes effect and is saved at once** (written into the codeplug when you leave the page): there is no
+  OK / Cancel; the back key leaves.
 
 ---
 
@@ -187,9 +216,11 @@ The one the keys change is white, with a ^ in its colour under each digit its st
 the 2nd to 4th decimals, 25 kHz the 2nd and 3rd, 6.25 kHz the 3rd to 5th, 5 and 10 kHz one digit. The top line shows the VFO and the step itself.
 
 **AM, USB and LSB are receive only** (the RF chip can only transmit FM): the bottom bar shows `Rx Only`, and the PTT
-shows "Switch to FM or DMR". Their squelch is on the signal strength (0 %: always open); it closes after the signal
-stayed under it for 0.2 s (AM) or 0.5 s (USB, LSB), so the pauses in speech don't cut the audio. In USB and LSB the knob
-tunes 100 Hz a click; tune to the suppressed carrier (e.g. 144.300 MHz), then a little either way until the voice sounds
+shows "Switch to FM or DMR". AM's squelch goes by the noise, as FM's, and its gain follows the signal, so a strong
+station doesn't overdrive it; USB's and LSB's by the signal strength (0 %: always open), closing after the signal stayed
+under it for 0.5 s, so the pauses in speech don't cut the audio. In USB and LSB the step
+(Channel details, Step) has its own choices, 0.1 / 0.5 / 1 / 2.5 / 5 / 6.25 / 9 / 10 kHz, 100 Hz after the mode was switched to
+USB or LSB; tune to the suppressed carrier (e.g. 144.300 MHz), then a little either way until the voice sounds
 right. The mode is kept with the channel and the VFO; the CPS sees such a channel as analog.
 
 **108 – 137 MHz (aviation) is receive only**, in any mode: set AM (SK1 + \*) to listen. The radio's front end is made for
@@ -200,28 +231,41 @@ comes the talk group, with the NAC on the right of its line (e.g. `NAC 293`).
 
 - The **NAC** (network access code, 12 bits in hex, 293 by default) works like DMR's colour code: only calls with the
   same NAC are received; `F7E` receives them all. It is set in the channel details (on a P25 channel the colour code
-  row becomes the NAC; ◀ ▶ step 1, held 0x10).
+  row becomes the NAC; ◀ ▶ step 1, held 0x10), or typed there with the digit keys: 3 hex digits, **2** pressed again
+  within 1 s gives A, B, C and **3** gives D, E, F (as on a phone keypad), the digit taken after 1 s or at the next key.
+  A channel set to `F7E` (or `F7F`) shows on the home screen the NAC it has heard (e.g. the trunked system's
+  `NAC 2CD`), `NAC All` until a signal comes, again after a change of channel.
 - The **talk group** is chosen as in DMR (▶ ◀, typed, contacts); only group calls are sent.
 - An encrypted call only shows a lock and is not played. The CPS sees a P25 channel as DMR: **editing that channel in
   the CPS may change its NAC**.
 - Known issues and the technical details: [docs/p25.md](p25.md) (in Chinese).
 
 <a id="p25-trunk-following"></a>**P25 trunk following** (Phase 1, receive only): set a P25 channel's
-**P25 trunking** (channel details) on: it is then a control channel and never transmits. Set its frequency to the
+**Trunking** (channel details) on: it is then a control channel and never transmits. Set its frequency to the
 system's control channel, its talk group to the one to listen to and its NAC to the system's (`F7E` if unknown). On the control channel the radio reads the band plan and the voice channel
-grants; a grant takes it to the voice channel, by the **DMR Filter** of the quick menu: None any talk group in clear
+grants; a grant takes it to the voice channel, by the **DMR filt** tile of the editing screen: None any talk group in clear
 (encrypted calls are skipped), TGL that talk group or one of the channel's TG list, TG and Ct that talk group. At the
-end of the call (a terminator, or about 0.4 s without voice) it goes back to the control channel. No registration, no affiliation and no
+end of the call (a terminator, or about 0.4 s without voice) it goes back to the control channel; with **P25 VC hang**
+(Options → Radio options) longer it first stays on the voice channel that long, and a reply there is played. No registration, no affiliation and no
 transmitting on the system. Standard messages only (vendor grants such as Motorola's are not followed), no Phase 2
 (TDMA). Not while scanning or changing channels. Channels and the VFO both work. **\*** during a followed call locks its talk group out of trunk following
 (the call ends): short until power off, held for good (up to 32 each, on every P25 system); they are listed in
-Scan lockouts. While the control channel is heard (control data decoded within the last
+Scan lockouts. **P25 TG hold** (a key action, no keys by default: set it in Key settings) during a followed call holds
+its talk group: only its calls are followed, the other talk groups' grants are ignored, and `HOLD` shows in place of
+`CC`. The same key again releases it; it also ends on another channel. While the control channel is heard (control data decoded within the last
 second) `CC` shows before the NAC on the talk group line; no `CC`: the frequency or the NAC is wrong, or the signal is
 too weak. During a call followed, the status bar shows the voice channel's frequency (e.g. `432.5000`).
 
-**NXDN** (NXDN48, 6.25 kHz, conventional simplex voice, clear): the bottom bar shows `NXDN` and `6.25K`; below the
-frequency comes the target transmitted to (a group or an individual call), with the RAN on the right of its line
-(e.g. `RAN 1`).
+**NXDN** (NXDN48, 6.25 kHz, conventional simplex voice, clear; NXDN96 receive only): the bottom bar shows `NXDN` and
+`6.25K` (NXDN96: `12.5K`); below the frequency comes the target transmitted to (a group or an individual call), with
+the RAN on the right of its line (e.g. `RAN 1`).
+
+- **NXDN48 or NXDN96**: the **Rate** row of the channel details (on an NXDN channel or VFO; N/A in the other modes),
+  ◀ NXDN48, ▶ NXDN96. A new NXDN channel is NXDN48. The bandwidth row then shows 6.25 kHz or 12.5 kHz; it doesn't
+  change the rate.
+- **NXDN96 is received only**: conventional voice with EHR (the half-rate AMBE+2, as NXDN48), clear, e.g. a
+  commercial NXDN96 repeater's output. The PTT is refused on an NXDN96 channel ("Rx Only"). EFR voice (full rate),
+  which some NXDN96 systems use, is not decoded.
 
 - The **RAN** (radio access number, 0 - 63, 1 by default) works like DMR's colour code: only calls with the same RAN
   are received; 0 receives them all (and transmits 0). It is set in the channel details (on an NXDN channel the
@@ -260,6 +304,10 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
   received shows the caller's callsign in large letters (joining a call late: the callsign after about half a second).
 - **Receive**: DN (V/D mode 2) and V/D mode 1 are played. VW (full rate voice, IMBE) is shown but not played (`VW` on
   the status bar).
+- **GPS**: a DN / V-D1 call that carries a position shows the distance and direction in the middle of the call panel,
+  under the callsign (its coordinates when ours is not known), and in Last heard. On transmit, with `YSF` on in the
+  APRS options, the APRS beaconing on (SK1 + 1) and an APRS configuration on the channel, a DN call carries our
+  position; without a position, without the configuration, or with the option off it is as before. VW carries no GPS.
 - Received by software demodulation as P25; transmitted with our own AMBE+2 encoder at YSF's +-2.7 kHz deviation. Tested
   with an MMDVM hotspot (it decodes our transmissions at 0.1 - 0.2 % BER) and with real Yaesu FTM-400D recordings.
 - The CPS does not support YSF channels yet: use the VFO, or set a channel's mode to YSF in its details on the radio.
@@ -281,21 +329,20 @@ played, there is no callsign filter).
   with an MMDVM hotspot (it receives our transmissions at 0.0 % BER).
 - The CPS does not support D-STAR channels yet: use the VFO, or set a channel's mode to D-STAR in its details on the radio.
 
-### VFO quick menu (menu key)
+### Editing the VFO (hold the menu key)
 
-<img src="manual/en/vfo-menu.png" alt="VFO quick menu"> <img src="manual/en/vfo-menu-2.png" alt="VFO quick menu 2"> <img src="manual/en/vfo-menu-3.png" alt="VFO quick menu 3">
+As the channel's editing screen (see [3](#editing-hold-the-menu-key)); after the VFO's own tiles:
 
-| Row | What it does |
+| Tile | What it does |
 |---|---|
-| Dual Watch | See [8](#8-dual-watch) |
-| Channel details | All the settings of this VFO (as the channel details) |
-| VFO B / VFO A | ◀ ▶ or the knob switch VFO |
-| Tx <--> Rx | Swap the frequencies |
-| Rx --> Tx / Tx --> Rx | Copy the receive frequency to transmit / the other way |
-| Filter, DMR Filter, CC Scan, TS Filter | As in the channel menu |
-| VFO --> New Chan | Save the VFO as a new channel ("New channel N"); also appended to the zone in use, unless All Channels is selected |
-| Tone scan | Find the CTCSS / DCS tone the other station uses (any key stops on the tone found) |
-| Scan low = RX / Scan high = RX | OK or right: the receive frequency becomes the lower / upper limit of the VFO scan; left: cleared (None), the scan goes back to the whole band of the receive frequency |
+| Dual, Filter, DMR filt, CC Scan, TS Filter, Lockout | As on a channel |
+| VFO | The knob switches VFO A / B |
+| Tone scan › | The knob picks what to scan (all / CTCSS / DCS / iDCS), the menu key starts it: finds the tone the other station uses (any key stops on the tone found); FM only |
+| Scan lo › / Scan hi › | The menu key: the receive frequency becomes the lower / upper limit of the VFO scan; the knob left: cleared (None), the scan goes back to the whole band of the receive frequency |
+| Tx <-> Rx › | Swap the frequencies |
+| Rx -> Tx › / Tx -> Rx › | Copy the receive frequency to transmit / the other way |
+| New chan › | Save the VFO as a new channel ("New channel N"); also appended to the zone in use, unless All Channels is selected; asks first |
+| Details › | All the settings of this VFO (as the channel details) |
 
 ---
 
@@ -342,8 +389,8 @@ Hold the **PTT** to transmit, release it to stop. The transmit screen (no screen
   frequency, a large timer (with a transmit timeout: the time left and a bar, amber near the end), an 8 segment mic
   level;
 - Repeaters: "Waking repeater" while waking it, "No repeater" when it doesn't answer;
-- When the radio can't transmit (out of band, Rx only channel, timeout, no repeater) the reason stays on the screen
-  until the PTT is released.
+- When the radio can't transmit (out of band, Rx only channel, timeout, no repeater; on M17, YSF and D-STAR, no callsign
+  under General in the CPS) the reason stays on the screen until the PTT is released.
 
 While transmitting:
 
@@ -353,6 +400,8 @@ While transmitting:
 - **PTT latch** (Radio options): the transmission goes on after the PTT is released; another press of the PTT (or
   RED) ends it. Only on a channel with a TX timeout (TOT), so it never transmits without end, and the timeout ends it;
   not for VOX.
+- With a transmit timeout (TOT), the last 5 seconds beep once a second (Sound options → Timeout beep; not muted by
+  No Keys).
 
 ---
 
@@ -362,15 +411,20 @@ While transmitting:
 
 - **SK1 + ▲** scans up, **SK1 + ▼** down. In channel mode the zone is scanned (channels with Zone Skip are skipped;
   in All Channels those with All Skip); in the VFO between the scan limits (without limits: the whole band). The
-  status bar shows the scan icon.
-- While scanning: **▲** goes on at once; **◀** reverses; when it has stopped on a signal, **\*** locks that channel /
+  status bar shows the scan icon, and the scan's card takes the transmit frequency's place with what the scan does:
+  yellow "Scanning" with its direction, blue "Paused" (paused with ▲ / ▼), green "Paused N s" (a line under it: the time left) or "Signal, holding",
+  grey "Stopped on signal"; its second line shows the keys for that moment.
+- While scanning: **▲** / **▼** pause it there (blue "Paused"), **▲** / **▼** again go on that way; paused on a signal, **▲** / **▼** go on at once too. The knob goes on to the next one at once, its way. When it has stopped on a signal, **\*** locks that channel /
   frequency out: **short** (a click) until the radio is switched off (nuisance delete, up to 64), **held** (a
   confirmation tone) for good: a channel gets Zone Skip (All Skip in All Channels) in the codeplug, a VFO frequency
   is kept in the radio (up to 32). The scan goes on, and shows how many are locked out. **PTT** stops the scan and
   transmits; **any other key** stops it.
-- The channel or VFO quick menu's **Scan lockout** (On / Off, with ◀ ▶ or the knob) is the current channel or
-  frequency: On locks it out for good (also after a Stop mode scan ended on it), Off puts it back in the scans,
-  however it was locked out.
+- After a Stop mode scan stopped on a signal its card stays: **▲** / **▼** or the knob scan again that way; any other
+  key takes the card away (the channel or VFO screen as usual).
+- **Lockout** on the channel's or VFO's editing screen (hold the menu key; Off / Temp / Permanent, with the
+  knob) is the current channel or frequency: Temp locks it out until the radio is switched off (as a short **\***),
+  Permanent for good (as a held **\***; also after a Stop mode scan ended on it), Off puts it back in the scans,
+  however it was locked out. It works at once.
 - Main menu → **Scan lockouts** lists all of them, the kind on the right: Temp (until power off), Saved (a VFO
   frequency), Zone skip / All skip (a channel, from the codeplug: also those set in the CPS or the channel details),
   and the P25 talk groups locked out of trunk following (`P25 TG …`, Temp or Saved).
@@ -393,8 +447,8 @@ While transmitting:
 Two paths watched at once, each **any channel or VFO A / B** (both may be the same). The dual watch is the home
 screen with one more path watched: the **selected path** is the home screen's channel or VFO, and the keys work as there.
 
-- **Switch it on**: Dual Watch, the first item of the channel or VFO menu (menu key): ◀ ▶ or the knob to On,
-  then the menu key (OK). The channel / VFO in use becomes
+- **Switch it on**: the Dual tile of the channel's or VFO's editing screen (hold the menu key): the knob to
+  On, then the back key. The channel / VFO in use becomes
   the selected path, on top; the other path is the other one of the last time (the first time VFO A, or VFO B when
   VFO A is in use).
 - **Select**: ▲ / ▼ select the upper / lower path, framed in the highlight colour, with the red transmit tag at its
@@ -405,6 +459,7 @@ screen with one more path watched: the **selected path** is the home screen's ch
   the back key switches between channel and VFO (held: VFO A ↔ B). To put another channel or VFO in a path, select it
   and change it there.
 - Both paths the same: both panels shown, the same, one path watched; a change shows on both.
+- A path on an APRS channel decodes the packets while the dual watch stays on it (its signal and the moment after).
 - The paths are watched in turn; a path with a signal is kept while the signal lasts and a moment after (for the
   answer).
 - A P25 path can be a trunked system's control channel ([P25 trunk following](#p25-trunk-following)): a grant it
@@ -419,9 +474,9 @@ screen with one more path watched: the **selected path** is the home screen's ch
 - **Transmit**: on the selected path; within 10 s after a signal on the other path, the PTT answers on that path (the
   red transmit tag is there then; it keeps its place, nothing jumps when it moves).
 - Bottom bar: Menu on the left; on the right where the back key goes (VFO or Channel), Close while SK2 is held.
-- **Switch it off**: **SK2 + back key**, or Dual Watch (the first item) in the selected path's menu (menu key);
-  starting a scan (SK1 + ▲ ▼) switches it off too. Off: back on the selected path's home screen. Menu key held: the
-  main menu. Kept over power off.
+- **Switch it off**: **SK2 + back key**, or the Dual tile of the selected path's editing screen (hold the menu
+  key); starting a scan (SK1 + ▲ ▼) switches it off too. Off: back on the selected path's home screen. Menu key
+  (short): the main menu. Kept over power off.
 
 ---
 
@@ -458,7 +513,7 @@ SK2 + # on a main screen: choose one and press the menu key, it becomes the tran
 
 ## 10. The main menu
 
-**Hold the menu key** on a main screen.
+**Press the menu key** on a main screen.
 
 <img src="manual/en/main-menu.png" alt="Main menu"> <img src="manual/en/main-menu-2.png" alt="Main menu 2">
 
@@ -468,8 +523,8 @@ SK2 + # on a main screen: choose one and press the menu key, it becomes the tran
 
 Choose the zone; "All Channels" is every channel of the codeplug.
 
-A channel already in the codeplug can be added to a zone from the radio: select it, then Quick Menu → Add to zone
-and pick the zone. Saving a VFO with VFO --> New Chan adds the new channel to the zone in use. Channels are appended at the end;
+A channel already in the codeplug can be added to a zone from the radio: on its editing screen (hold the menu key)
+the "Add zone ›" tile, then pick the zone. Saving a VFO with New chan adds the new channel to the zone in use. Channels are appended at the end;
 renaming zones and reordering channels still need the CPS.
 
 ### RSSI
@@ -502,6 +557,11 @@ Version (git commit), build time, chip, model, credits.
 <img src="manual/en/last-heard.png" alt="Last heard">
 
 Two lines a call: the caller (callsign and name, or ID), the talk group and timeslot, how long ago on the right.
+A caller whose position is known shows it after the timeslot: the distance and direction from your position, or its
+coordinates. The position comes from the call's GPS Info, or from an LRRP location report (the data packet MOTOTRBO,
+Hytera, AnyTone and TYT radios with GPS send, and OpenDMR's own APRS over DMR) sent to you or to a talk group the
+receive filters take. A report only updates the position of a station already in the list (its talk group and place
+stay); a station not there yet is added. Receive only: location requests are not answered.
 ▲ ▼ move (SK2 + ▲ ▼: first / last); menu key: transmit to that talk group from now on (SK2 + menu key: a private
 call to the caller); **#** held clears the list.
 
@@ -509,7 +569,8 @@ call to the caller); **#** held clears the list.
 
 Main menu → **Messages** (with the number of unread ones): **Inbox**, **Outbox**, **Write message**, **Quick texts**. Each box
 keeps 32 messages; when full, the oldest is replaced. A DMR channel sends DMR messages, an M17 channel M17 messages; other
-modes can't send ("A DMR or M17 channel is needed"), all receive.
+modes can't send ("A DMR or M17 channel is needed"), nor can a channel the PTT may not transmit on ("Messages Rx Only",
+"Messages OUT OF BAND"), which sends no acknowledgement either; all receive.
 
 **Inbox / Outbox**: two lines a message: who (callsign or ID, a talk group as TG) and when (the outbox: its state, Sending /
 Sent / Delivered / Not sent), then the start of the text; unread ones have the envelope icon. ▲ ▼ select, the left key reads.
@@ -544,8 +605,8 @@ outbox shows Delivered), **Hytera** or **DMR** (AnyTone's). Messages in any of t
 <img src="manual/en/radio-info.png" alt="Radio info">
 
 Battery, time, date, location (Maidenhead locator), battery graph, up time. The menu key on time, date or location
-opens its page to type it with the digits (the menu key sets it; on the location page ▲ ▼ choose N / S, SK2 + ▲ ▼
-E / W). The battery graph has a point every 40 s (6.4 – 8.2 V).
+opens its page to type it with the digits (the menu key sets it; on the location page ▲ chooses the latitude,
+▼ the longitude, **#** switches it N / S or E / W). The battery graph has a point every 40 s (6.4 – 8.2 V).
 
 ### Satellite
 
@@ -560,6 +621,14 @@ an APRS beacon through the satellite's digipeater instead of voice (as OpenGD77)
 and the position of the APRS options (the GPS or the fixed one). No configuration of that name, or no position: an
 error tone. Without keps: "List empty — Load keps
 with CPS".
+
+- On the pass screen, **▼** switches between the polar plot and the full-width signal meter. Both views show
+  the pass time, azimuth, elevation, maximum elevation and Doppler-corrected frequencies. The signal view shows
+  dBm and omits the TX frequency for receive-only satellites.
+- The upcoming-pass list shows only the passes whose maximum is higher than the filter's threshold; the heading
+  shows it. **#** switches the filter off (all passes) and on again. Set the threshold in **Options → General
+  options → Sat filter elevation**: the radio saves it, from 0° to 89° with 20° as the default; 0° lists all the
+  passes.
 
 ### GPS
 
@@ -576,9 +645,12 @@ APRS and the satellite screen can use the GPS location.
 ## 11. Options
 
 Main menu → Options. On every settings list: ▲ ▼ choose, **◀ ▶ (or the knob) change the value**, the menu key opens
-a sub list or does an action (it doesn't change a value; "Select" shows where it does something), the back key goes
+a sub list or does an action (it doesn't change a value; "≡ Select" shows where it does something), the back key goes
 back. Settings work at once and are saved at power off. **The CPS doesn't read or write
 these settings.**
+
+Each row of a list has its number in front: the digits jump to it; a number of two digits is typed within 0.5 s (1
+then 2: the 12th row), slower the digit is a number of its own; else ▲ ▼.
 
 <img src="manual/en/options.png" alt="Options">
 
@@ -590,6 +662,7 @@ these settings.**
 |---|---|
 | Key long / Key rpt | Long press time; repeat interval of a held key |
 | Auto lock | Locks the keypad and the PTT after this long without use (Off / minutes) |
+| Auto lock PTT | On (default): the auto lock locks the PTT too; Off: only the keypad, the PTT still transmits. With a Lock PIN the PTT is always locked |
 | Lock PIN / Power-on PIN / Change PIN | See [PINs](#pins) |
 | Hotspot | Off / MMDVM / BlueDV (see [13](#13-cps-hotspot-firmware-update)) |
 | Batt. Cal | Correction of the battery voltage shown (±0.5 V) |
@@ -612,7 +685,7 @@ these settings.**
 | Filter time | After a DMR talk group is heard, only that one is heard for this long |
 | Scan delay, Scan dwell, Scan mode, Scan On Boot | See [7](#7-scanning) |
 | Boot screen | Boot screen and boot melody at power on (off by default: straight to the main screen) |
-| VHF / 220 / UHF Squelch | Default squelch of the channels of each band |
+| VHF / 220 / UHF Squelch | Default squelch of the channels of each band (50 % on a new radio; 0 % always open, 10 % opens on a very weak signal, 60 % and above hold strong signals only, 65 to 100 % are the same tightest level) |
 | PTT latch | One press of the PTT starts transmitting, another one stops; needs the channel's TOT |
 | Allow PC | Off / On / PTT (a private call heard: the PTT calls back) |
 | Default Power | Power of a new channel and of a VFO used the first time (each keeps its own after), and of old channels set to "radio" |
@@ -620,6 +693,8 @@ these settings.**
 | User Power | PA drive of the "user" power level (+W-), 0 - 4100 (steps of 10 with SK2 held) |
 | DMR crc | Off: DMR data CRC errors are ignored |
 | DMR SMS format | The format DMR messages are sent in, see [Messages](#messages) |
+| P25 VC hang | P25 trunk following: how long the radio stays on the voice channel after a call, a reply there played (0.4 s, the default: back to the control channel at once; 1, 2, 3, 5, 10 s) |
+| SSB TX | On: USB / LSB channels transmit (a test: the other sideband is not suppressed far enough yet). Off again at every power on |
 
 RAS repeaters need `DMR crc = Off`: their LC CRC is computed with a secret key, so the standard check fails on purpose.
 The FEC still runs; only the final CRC check is skipped.
@@ -634,11 +709,13 @@ for good).
 <img src="manual/en/display-options.png" alt="Display options"> <img src="manual/en/display-options-2.png" alt="Display options 2">
 
 Brightness (day), Nite bright, Min bright (the backlight when "off"); Mode (Auto / Squelch / Manual / Buttons),
-Timeout; Auto night; LEDs; Timezone (an hour a step, a quarter with SK2 held); Time shown in UTC or local time;
+Timeout; Auto night; LEDs; Standby LED (the green LED flashes briefly every 4 s while nothing is
+heard; off by default); Timezone (an hour a step, a quarter with SK2 held); Time shown in UTC or local time;
 Caller's place (the city and state of a DMR caller on the receive screen; the country always shows); Recent callers
 (the last two callers under the talk group line on a DMR or P25 channel, on by default); Hide freq (Off / Dual Watch / All:
 channels shown with their name and the rest of the panel, without the RX / TX frequencies, in dual watch only or on the
-channel screen too; the name takes their room; the VFO still shows its frequency);
+channel screen too; the name takes their room; the VFO still shows its frequency); Style (Colour, or Classic: the
+controls as up to 0.11; today the S meter: one bar from green to yellow, or segments in green; red over S9 in both);
 Theme (the whole look, colours and bands):
 
 | Theme | |
@@ -666,7 +743,7 @@ each in the source (`src/graphics/themes/`).
 
 | Row | |
 |---|---|
-| Timeout beep | Seconds before the transmit timeout when the warning starts |
+| Timeout beep | On: the last 5 seconds of a transmit timeout (TOT) beep once a second, not muted by No Keys |
 | Beep vol | Volume of the key beeps and other beeps |
 | DMR beep | DMR transmit start / stop beeps |
 | RX beep | Beeps on receive: None / Carrier (when it ends) / Talker (when a DMR talker ends) / Talker+start (when it starts too) / Both (carrier and talker) / All |
@@ -674,7 +751,8 @@ each in the source (`src/graphics/themes/`).
 | DMR mic / FM mic | Microphone gain of each mode |
 | VOX Thres. / VOX Tail | VOX: 0 = off, smaller is more sensitive; how long it keeps transmitting after you stop |
 | Prompt | Silent (no key beeps, no prompt beeps) / Beep / No Keys (key beeps off, prompts still beep); no voice prompts yet |
-| DMR Rx AGC | Automatic gain of DMR receive (off / 0 – 21 dB) |
+| Rx AGC | Automatic gain of digital voice receive: DMR, P25, YSF, D-STAR, M17, NXDN (Off / Very soft / Soft / Medium / Loud / Max: how loud it levels the voice; Loud suits most, Max is at the edge of clipping); FM is not processed |
+| APRS denoise | On (default): on a channel that receives APRS, the FM sound (played through the radio's CPU there) has its background hiss and whine reduced; Off: played as received |
 
 <img src="manual/en/fm-tx-tones.png" alt="FM Tx tones">
 
@@ -706,6 +784,24 @@ The first row says where the calibration comes from:
 
 Once the stock sector is back (a backup written back, for example), it is used again from the next start.
 
+### Freq calibration
+
+Corrects this radio's frequency to another station that you take as right (a radio with a GPS-locked or recently
+calibrated reference). The correction is in ppm, so it holds on every band, receive and transmit alike; the factory
+calibration is not changed.
+
+1. Put the VFO or a channel on the other station's frequency, then open Options -> Freq calibration.
+2. Ask the other station to transmit FM with the PTT held (no need to talk; a CTCSS or DCS tone is fine). The radio
+   only listens here: it receives USB 1.5 kHz below and measures the carrier twice a second, up to +-1.2 kHz.
+3. Station: the frequency measured on. Offset: how far the other station is from ours, in Hz and ppm (the median of
+   the last 10 readings); Readings: how many so far; Spread: the largest minus the smallest; Correction: the one in use.
+   "No carrier": nothing strong enough yet.
+4. With 10 readings, **Save** adds the offset to the correction. The readings start over on the corrected frequency
+   and show what is left: within 5 Hz (the radio tunes in 10 Hz steps).
+
+With a correction saved and no new result, the left key **Clears** it (after a question). A strong signal is needed;
+with a weak one the readings spread. The correction is kept when the CPS writes a codeplug (it belongs to this radio).
+
 ### APRS options
 
 <img src="manual/en/aprs-options.png" alt="APRS options"> <img src="manual/en/aprs-options-2.png" alt="APRS options 2">
@@ -731,11 +827,15 @@ Once the stock sector is back (a backup written back, for example), it is used a
 - "Transmit QSY" (in the APRS configuration, in the CPS): the beacon's comment begins with the channel's voice
   frequency, its Tx tone and offset, e.g. "146.520MHz T100 +000" (Toff: no tone; lower case on a narrow channel),
   which aprs.fi and APRS radios read as the frequency to call you on.
-- Send via: **AFSK** (the default: the FM beacon above) / **DMR** / **Both**. DMR: on a DMR channel the position goes
-  to an APRS gateway as an LRRP data report, without retuning, on the channel's own timeslot and colour code; it waits
-  for a free channel first (2 s at most), and a PTT pressed while it is sent waits for it, then the voice goes out. The
-  radio needs its DMR ID. Both: each path the channel can take; on a DMR channel with a beacon frequency the AFSK
-  beacon goes first, then the LRRP report.
+- Send via: **AFSK** (the default: the FM beacon above) / **DMR** / **Both** / **YSF** / **All**. DMR: on a DMR channel the
+  position goes to an APRS gateway as an LRRP data report, without retuning, on the channel's own timeslot and colour
+  code; it waits for a free channel first (2 s at most), and a PTT pressed while it is sent waits for it, then the
+  voice goes out. The radio needs its DMR ID. YSF: on a YSF channel a short position burst without voice (DN, FT=7),
+  which an MMDVM/YSFGateway uploads per its APRS settings; a PTT pressed while it goes out cuts it short and the voice
+  goes out. Independent of the `YSF` option above (the position in voice calls). Both: AFSK and DMR, as before YSF came. All: AFSK plus the channel's own digital path (DMR LRRP on a DMR channel, the YSF burst on a YSF
+  channel); a channel sends only its own digital mode, not DMR and YSF at once. On a DMR channel with a beacon
+  frequency the AFSK beacon goes first, then the LRRP report; on a YSF channel the AFSK beacon (when it has a
+  frequency) and then the YSF burst.
 - Gateway: the DMR ID of the gateway that receives the LRRP reports, 222999 by default (BrandMeister's APRS gateway);
   the menu key opens the number entry.
 - Send via and the gateway are kept in the radio, not in the CPS's settings. Sending over DMR is still experimental: a
@@ -753,7 +853,8 @@ Once the stock sector is back (a backup written back, for example), it is used a
 - Locking and unlocking show a bubble (a closed / open padlock); while locked an amber padlock stays on the status
   bar. A key pressed while locked shows "Locked SK1 + # to unlock" again (the main firmware's SK2 + \* can't
   be pressed on the DM-32: a held SK2 hides the keys 1, 4, 7, \*). With only the keypad locked the PTT still transmits.
-- General options → Auto lock: locks the keypad and the PTT after a time without use.
+- General options → Auto lock: locks the keypad and the PTT after a time without use (Auto lock PTT Off: the keypad
+  only, unless a Lock PIN is set).
 - While the cable is in use (CPS, firmware update) the radio doesn't lock, and the auto lock time starts again after
   it.
 
@@ -844,13 +945,15 @@ firmware: see the README.
 ## 14. Current limits
 
 - No voice prompts (the radio has no voice data).
-- The calibration is read only: power and oscillator can't be changed.
+- The factory calibration is read only: power can't be changed; the frequency can be corrected against another
+  station (Freq calibration).
 - Safe Pwr-On and Sat (Manual / Auto) have no effect yet.
 - P25: simplex group calls in clear only; trunked systems can only be followed and listened to (Phase 1, see P25
   trunk following); known issues in [docs/p25.md](p25.md), section 6.
-- NXDN: NXDN48 simplex in clear only (no NXDN96, trunking or encryption); a caller shows as its ID, there is no NXDN
-  ID to callsign database yet.
+- NXDN: NXDN48 simplex in clear; NXDN96 received only (EHR voice, clear; no EFR); no trunking or encryption; a caller
+  shows as its ID, there is no NXDN ID to callsign database yet.
 - M17: simplex voice and text messages only (no other packet data, no encryption), always to ALL; the voice is duller than DMR / NXDN (Codec 2 3200).
-- YSF: DN (V/D mode 2) simplex voice only, always to ALL; VW (full rate) is shown, not played; no Wires-X, GPS, pictures or other data.
+- YSF: DN (V/D mode 2) simplex voice only, always to ALL; VW (full rate) is shown, not played; no Wires-X, pictures or
+  other data. GPS rides in DN / V-D1 calls only (VW has none); the transmit side has not been tested with a Yaesu radio.
 - D-STAR: voice and the message (no GPS / D-PRS, fast data); one repeater (the CPS's General page); YOUR set in the CPS only; tone frames are not played.
 - Not fully tested on the air yet: the hotspot's CW ID, satellite passes, talkaround, distance sort.

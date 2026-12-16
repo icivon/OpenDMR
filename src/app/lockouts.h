@@ -26,6 +26,7 @@
 #define DM32_LOCKOUTS_H
 
 #include "list_screen.h"
+#include "codeplug.h"
 
 #include <stdbool.h>
 
@@ -41,5 +42,10 @@ bool lockouts_set_current(lockout_t state); // false: not done (the list full, a
 // now, held (saved true) for good (keymap.c: a key with a long action does its short one at the release); the call
 // ends. False: none followed, the key does what it did
 bool lockouts_followed_group(bool saved);
+// P25 trunking (#402): the talk group of the call followed held (only its calls followed), or the hold released;
+// false: no hold and no call followed (an error beep)
+bool lockouts_hold_followed_group(void);
+// The home screen's channel as it gives it to the radio (NULL: none): another mode's ends the talk group hold
+void lockouts_home_channel(const codeplug_channel_t *channel);
 
 #endif

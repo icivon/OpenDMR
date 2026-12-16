@@ -42,6 +42,7 @@
  */
 
 #include <stddef.h>
+#include <stdio.h>
 #include "widgets.h"
 #include "draw.h"
 #include "fonts.h"
@@ -53,6 +54,7 @@
 #include "cable_link.h"
 #include "sound.h"
 #include "keymap.h"
+#include "extra_options.h"
 #include "ui.h"
 
 #define SHOW_MS  1000
@@ -72,6 +74,17 @@ static bool lock_screen_stays(void)
     return keypad_locked && security_lock_pin_on();
 }
 
+// How to unlock: the unlock keys of the key settings, "SK1+# to unlock" by default (#409: it said SK1 + # always)
+static const char *unlock_hint(void)
+{
+    static char hint[UI_NOTICE_TEXT_MAX + 1];
+    char keys[24];
+
+    keymap_format(keymap_binding(KEYMAP_UNLOCK), keys, sizeof(keys));
+    snprintf(hint, sizeof(hint), "%s %s", keys, text(TEXT_TO_UNLOCK));
+    return hint;
+}
+
 // The state as a bubble over the home screen (#193: the page showed a second, then nothing told it was locked; the
 // status bar's padlock now does): locked and how to unlock, the PTT locked, or unlocked
 static void show(void)
@@ -79,7 +92,7 @@ static void show(void)
     bars_set_locked(keypad_locked);
     if (!lock_screen_stays()) {
         if (keypad_locked) {
-            ui_notify(TEXT_LOCKED, TEXT_UI_UNLOCK_HINT, UI_NOTICE_LOCK, NOTICE_MS);
+            ui_notify_text(TEXT_LOCKED, unlock_hint(), UI_NOTICE_LOCK, NOTICE_MS);
         } else if (ptt_locked) {
             ui_notify(TEXT_LOCKED, TEXT_PTT, UI_NOTICE_LOCK, NOTICE_MS);
         } else {
@@ -111,6 +124,13 @@ void lock_screen_lock(bool keypad, bool ptt)
     show();
 }
 
+// The auto lock (idle.c, UI_DATA_AUTOLOCK): the keypad, and the PTT unless General options' "Auto lock PTT" is off
+// (#442; on: as the main firmware). A PTT locked by hand stays locked
+void lock_screen_auto_lock(void)
+{
+    lock_screen_lock(true, ptt_locked || !extra_option(EXTRA_OPTION_AUTOLOCK_PTT_FREE));
+}
+
 void lock_screen_unlock(void)
 {
     keypad_locked = false;
@@ -138,6 +158,14 @@ bool lock_screen_is_keypad_locked(void)
 
 bool lock_screen_is_ptt_locked(void)
 {
+    return ptt_locked;
+}
+
+bool lock_screen_refuses_tx(void)
+{
+    if (ptt_locked) {
+        show();
+    }
     return ptt_locked;
 }
 
@@ -239,7 +267,7 @@ static void page_draw(void)
     if (!locked) {
         list_view_draw_text(text(TEXT_UNLOCKED), NULL, THEME_COLOUR_RX);
     } else {
-        list_view_draw_text(text(TEXT_LOCKED), (keypad_locked ? text(TEXT_UI_UNLOCK_HINT) : text(TEXT_PTT)),
+        list_view_draw_text(text(TEXT_LOCKED), (keypad_locked ? unlock_hint() : text(TEXT_PTT)),
                             THEME_COLOUR_WARNING);
     }
     bars_draw_keys(NULL, NULL);

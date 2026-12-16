@@ -71,6 +71,8 @@ typedef struct {
     void (*set_volume)(uint8_t rx_volume);
     void (*set_demod)(trx_demod_t demod);
     void (*set_bandwidth)(trx_bandwidth_t bandwidth);
+    void (*am_gain_reset)(void);
+    uint8_t (*am_gain_step)(void);
 
     /* Frequency, receive, transmit */
     void (*idle)(void); // neither receive nor transmit, the audio muted
@@ -83,6 +85,7 @@ typedef struct {
     void (*transmit_prepare)(void);
     void (*tx_on)(void); // FM, from idle
     void (*set_mic_gain)(uint8_t gain);
+    void (*fm_tx_cal)(uint8_t deviation); // FM, after transmit_prepare: the factory deviation byte (not 0)
 
     /* DMR */
     void (*dmr_burst_tx)(uint32_t frequency); // each burst, from the DMR engine's interrupt
@@ -96,6 +99,9 @@ typedef struct {
     void (*tx_tail)(bool dcs, bool phase_shift);
     void (*tx_tail_end)(void);
     void (*tx_fsk)(const uint8_t *data, uint32_t length, bool wide);
+    void (*tx_baseband)(bool on);
+    void (*ssb_baseband)(void);
+    void (*rf_gain)(uint16_t gains);
 
     /* Receive */
     void (*af_out)(bool on);

@@ -44,6 +44,7 @@
 #include "channel_screen.h"
 #include "sms_screen.h"
 #include "extra_options.h"
+#include "ssb_tx.h"
 
 #define BAND_LIMITS_MODES     3 // off, on (the legacy bands), from the CPS
 #define CAPTURE_TIMEOUT_MIN   2 // s
@@ -307,6 +308,49 @@ static const ui_bit_t dmr_crc = {
     .inverted = true,
 };
 
+/* SSB TX: USB / LSB channels transmit (ssb_tx.h); in RAM only, off again at the next start */
+
+static void ssb_tx_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(ssb_tx_enabled ? TEXT_ON : TEXT_OFF));
+}
+
+static void ssb_tx_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    ssb_tx_enabled = (direction > 0) ? 1 : 0;
+}
+
+static const ui_custom_t ssb_tx_item = {
+    .format = ssb_tx_format,
+    .change = ssb_tx_change,
+    .is_bool = true,
+};
+
+/* P25 trunking's voice channel hang (#498): after a followed call, on its voice channel this long (extra_options.h) */
+
+static void p25_hang_format(char *buffer, size_t size)
+{
+    uint32_t ms = extra_options_p25_hang_ms();
+
+    if ((ms % 1000) != 0) {
+        snprintf(buffer, size, "%lu.%lu s", (unsigned long)(ms / 1000), (unsigned long)((ms % 1000) / 100));
+    } else {
+        snprintf(buffer, size, "%lu s", (unsigned long)(ms / 1000));
+    }
+}
+
+static void p25_hang_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_options_set_p25_hang((uint8_t)CLAMP(extra_options_p25_hang() + direction, 0, EXTRA_OPTIONS_P25_HANGS - 1));
+}
+
+static const ui_custom_t p25_hang = {
+    .format = p25_hang_format,
+    .change = p25_hang_change,
+};
+
 static const ui_item_t radio_options_items[] = {
     {TEXT_BAND_LIMITS, ICONS_COUNT, UI_ITEM_CUSTOM, &band_limits, NULL},
     {TEXT_DMR_FILTER_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &capture_timeout, NULL},
@@ -325,6 +369,8 @@ static const ui_item_t radio_options_items[] = {
     {TEXT_USER_POWER, ICONS_COUNT, UI_ITEM_CUSTOM, &user_power, NULL},
     {TEXT_DMR_CRC, ICONS_COUNT, UI_ITEM_BIT, &dmr_crc, NULL},
     {TEXT_SMS_FORMAT, ICONS_COUNT, UI_ITEM_CUSTOM, &sms_format_item, NULL},
+    {TEXT_P25_HANG, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_hang, NULL},
+    {TEXT_SSB_TX, ICONS_COUNT, UI_ITEM_CUSTOM, &ssb_tx_item, NULL},
 };
 
 const ui_list_t radio_options = {

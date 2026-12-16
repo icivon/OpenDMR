@@ -26,19 +26,14 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-#ifndef DM32_QUICK_MENU_H
-#define DM32_QUICK_MENU_H
+// An APRS station of the last heard list (LAST_HEARD_TS_APRS): where it is (a compass to it, the distance), when it
+// was heard, its position and locator, its text. Up / down: the list's other APRS stations. Pushed with the
+// station's callsign (const char *).
+#ifndef APRS_STATION_H
+#define APRS_STATION_H
 
-#include <stdbool.h>
 #include "ui.h"
 
-// The quick menus (docs/ui-design.md 5.7), the left key held on the channel and VFO screens
-void quick_menu_open_channel(void);
-void quick_menu_open_vfo(void);
-
-// Talkaround of the channel screen (not kept over power off, as the main firmware's uiDataGlobal.talkaround)
-bool quick_menu_talkaround(void);
-// The quick menu on top as "name=value" lines (the command line, app/cli.c); false: another screen on top
-bool quick_menu_describe(char *out, size_t size);
+extern const ui_screen_t aprs_station_screen;
 
 #endif

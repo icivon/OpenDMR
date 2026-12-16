@@ -58,14 +58,15 @@
 #include "cps_screen.h"
 #include "security.h"
 #include "extra_options.h"
+#include "freq_cal.h"
 #include "language.h"
 #include "font_cjk.h"
 #include "debug_log.h"
 #include "crc.h"
 
 #define CPS_REQUEST_IDLE_MS   5   // a request without a known length is complete after this silence
-#define CPS_REQUEST_LOST_MS   200 // a request with a known length that stopped short: a debug one is handled anyway, any
-                                  // other dropped (refused), else it would take the next request's bytes as its own
+#define CPS_REQUEST_LOST_MS   200 // a request with a known length that stopped short: dropped (refused), else it
+                                  // would run on an earlier request's bytes or take the next request's as its own
 #define CPS_LINK_BUSY_MS      1000
 #define CPS_ACCESS_FLASH      1 // the window of the data flash (flash.h), as the CPS sees it
 #define CPS_ACCESS_EEPROM     2 // the same window on the DM-32 (the emulated EEPROM is at its start)
@@ -97,6 +98,7 @@ static volatile uint32_t request_length = 0;
 static volatile uint32_t last_byte_ms = 0;   // 1 ms timer (systime: still counts when the tick stalls)
 static volatile uint32_t last_byte_tick = 0; // FreeRTOS tick (still counts when the 1 ms timer stops)
 static volatile bool handling = false;
+static volatile bool task_inside = false;    // the task in handle_pending(): the stall monitor leaves the request to it
 static volatile bool used = false;           // a request handled since the start
 static volatile uint32_t used_ms = 0;        // when the last one was
 static volatile uint32_t quiet_until = 0;
@@ -210,14 +212,16 @@ static uint32_t expected_length(uint32_t received)
         // else it never completes and the link stays deaf until a power cycle (#125)
         return (length > CABLE_LINK_BUFFER_SIZE) ? 8 : length;
     }
+    if ((request[0] == 'D') && (received < 2)) {
+        return 2; // a lone 'D' (the rest lost): refused when it times out, not run as the 'D' request before it
+    }
     if ((request[0] == 'D') && (received >= 2) && (request[1] == 'U')) {
         return 6; // 'D' 'U' "UPD!": the firmware update
     }
     if ((request[0] == 'D') && (received >= 2) && (request[1] == 't')) {
-        // the test interface (app/cli.c): two length bytes, then the command line
-        uint32_t length = (received < 4) ? 4 : (4 + (((uint32_t)request[2] << 8) | request[3]));
-
-        return (length > CABLE_LINK_BUFFER_SIZE) ? 4 : length;
+        // the test interface (app/cli.c): two length bytes, then the command line; a length over the buffer (garbled
+        // on the cable) never completes: refused after the silence, with the rest of its line
+        return (received < 4) ? 4 : (4 + (((uint32_t)request[2] << 8) | request[3]));
     }
     if ((request[0] == 'D') && (received >= 2) && (request[1] == 'Z')) {
         return 8; // a packed read (debug.c)
@@ -450,6 +454,7 @@ static uint32_t handle_write(void)
 
                 security_keep_block(address, sector_buffer); // the CPS can't change the lock PIN
                 extra_options_keep_block(address, sector_buffer);
+                freq_cal_keep_block(address, sector_buffer); // this radio's crystal, not the codeplug's
                 ok = flash_write_sector_raw(FLASH_WINDOW_BASE + address, sector_buffer);
                 if (ok && (((address >= DMR_IDS_AREA_1) && (address < DMR_IDS_AREA_1_END)) ||
                            ((address >= DMR_IDS_AREA_2) && (address < DMR_IDS_AREA_2_END)))) {
@@ -512,6 +517,7 @@ static uint32_t handle_command(void)
 // settings as they were and hangs, and a jump to the bootloader left the modem as it was
 static void restart(void)
 {
+    systime_mark_restart();
     watchdog_reset();
 }
 
@@ -604,7 +610,14 @@ static void update(void)
     serial_update_run();
 }
 
-void cable_link_handle_pending(bool from_monitor)
+// A command line whose first word is "mem" (app/cli_debug.c): plain memory, no flash, lock, queue or wait
+static bool mem_line(uint32_t received)
+{
+    return (received >= 8) && (request[0] == 'D') && (request[1] == 't') &&
+           (memcmp((const uint8_t *)&request[4], "mem ", 4) == 0);
+}
+
+static void handle_pending(bool from_monitor)
 {
     uint32_t received = request_length;
     uint32_t now = systime_get_ms();
@@ -615,7 +628,7 @@ void cable_link_handle_pending(bool from_monitor)
 
     uint32_t expected = expected_length(received);
 
-    if ((expected != 0) && (received < expected) && (request[0] != 'D') && silent_for(CPS_REQUEST_LOST_MS)) {
+    if ((expected != 0) && (received < expected) && silent_for(CPS_REQUEST_LOST_MS)) {
         // bytes lost on the cable (#125): dropped and refused; a sector being written stays prepared (the CPS sends
         // the same 'X' 2 again, and checks the sector's CRC at the end)
         handling = true;
@@ -625,9 +638,14 @@ void cable_link_handle_pending(bool from_monitor)
         handling = false;
         return;
     }
-    if (!(((expected != 0) && (received >= expected)) ||
-          ((expected == 0) && silent_for(CPS_REQUEST_IDLE_MS)) ||
-          ((request[0] == 'D') && silent_for(CPS_REQUEST_LOST_MS)))) {
+    if (!(((expected != 0) && (received >= expected)) || ((expected == 0) && silent_for(CPS_REQUEST_IDLE_MS)))) {
+        return;
+    }
+    // From the stall monitor's interrupt (systime.c) only "mem" lines: the rest take the flash lock, block or post to
+    // the UI. Refused once the task, if it still runs, had the time to take them
+    bool refused = from_monitor && !mem_line(received);
+
+    if (refused && !silent_for(CPS_REQUEST_LOST_MS)) {
         return;
     }
 
@@ -640,7 +658,7 @@ void cable_link_handle_pending(bool from_monitor)
     uint32_t reply_length;
 
     // secured: nothing at all (security.h), not even the update
-    switch (security_secured() ? 0 : request[0]) {
+    switch ((security_secured() || refused) ? 0 : request[0]) {
         case 'R':
             reply_length = handle_read();
             break;
@@ -695,6 +713,18 @@ void cable_link_handle_pending(bool from_monitor)
 
     request_length = 0;
     handling = false;
+}
+
+void cable_link_handle_pending(bool from_monitor)
+{
+    // The monitor's interrupt can come between the task's look at the request and its handling = true
+    if (!from_monitor) {
+        task_inside = true;
+        handle_pending(false);
+        task_inside = false;
+    } else if (!task_inside) {
+        handle_pending(true);
+    }
 }
 
 // The cable used lately (the auto power off, the keypad lock: idle.c, lock_screen.c)

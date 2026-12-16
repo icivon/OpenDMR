@@ -110,18 +110,18 @@ static void fm_settings_write(void)
 static void dmr_settings_write(void)
 {
     FD68XX_WRITE_TABLE(dmr_settings);
+    fd68xx_afc_digital();
 }
 
-// AM as the UV-K5 firmwares (BK4819_InitAGC(true)), 0x42 and 0x2A with the "AM fix"
+// The chip's own registers as the FM table has them, AM too (the radio's own firmware leaves them in AM;
+// fd68xx_set_demod())
 static void set_demod(trx_demod_t demod)
 {
-    bool am = (demod == TRX_DEMOD_AM);
-
     fd68xx_set_demod(demod);
-    trx_spi_write(0x42, am ? 0x6F5C : 0x6F5A);
-    trx_spi_write(0x2A, am ? 0x7434 : 0x7400);
-    trx_spi_write(REG_AGC_TOP, am ? 0x0000 : 0x0019);
-    trx_spi_write(REG_AGC_THR, am ? ((50 << 7) | 32) : 0x2A38);
+    trx_spi_write(0x42, 0x6F5A);
+    trx_spi_write(0x2A, 0x7400);
+    trx_spi_write(REG_AGC_TOP, 0x0019);
+    trx_spi_write(REG_AGC_THR, 0x2A38);
 }
 
 static void set_band(uint32_t frequency)
@@ -145,6 +145,13 @@ static void transmit_prepare(void)
     trx_spi_write(0x3F, 0x0000);
     trx_spi_write(0x40, 0x34EA);
     trx_spi_write(0x37, REG_37_TX);
+}
+
+// FM transmit: 0x40 = 0x3400 + the factory byte, as the stock firmware (RadioFoundry hardware-dm32.md 8.10; the fixed
+// 0x34EA of transmit_prepare() is this with the radios here at UHF)
+static void fm_tx_cal(uint8_t deviation)
+{
+    trx_spi_write(0x40, (uint16_t)(0x3400 + deviation));
 }
 
 static void tx_on(void)
@@ -200,6 +207,8 @@ trx_driver_t trx_fd6818 = {
     .set_volume = fd68xx_set_volume,
     .set_demod = set_demod,
     .set_bandwidth = fd68xx_set_bandwidth,
+    .am_gain_reset = fd68xx_am_gain_reset,
+    .am_gain_step = fd68xx_am_gain_step,
 
     .idle = fd68xx_idle,
     .set_band = set_band,
@@ -209,6 +218,7 @@ trx_driver_t trx_fd6818 = {
     .transmit_prepare = transmit_prepare,
     .tx_on = tx_on,
     .set_mic_gain = fd68xx_set_mic_gain,
+    .fm_tx_cal = fm_tx_cal,
 
     .dmr_burst_tx = dmr_burst_tx,
     .dmr_burst_rx = dmr_burst_rx,
@@ -220,6 +230,9 @@ trx_driver_t trx_fd6818 = {
     .tx_tail = fd68xx_tx_tail,
     .tx_tail_end = fd68xx_tx_tail_end,
     .tx_fsk = fd68xx_tx_fsk,
+    .tx_baseband = fd68xx_tx_baseband,
+    .ssb_baseband = fd68xx_ssb_baseband,
+    .rf_gain = fd68xx_rf_gain,
 
     .af_out = fd68xx_af_out,
     .read_signal = fd68xx_read_signal,

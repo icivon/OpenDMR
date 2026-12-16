@@ -220,7 +220,9 @@ static void receive_work(void)
     rx_beep_end_check();
     quiet_check();
     broadcast_check();
+    aprs_rx_update();
     eco_tick();
+    standby_led_pass();
 }
 
 // Transmitting: the tones asked (radio_tx_signal(): DTMF and the like), then as receiving (the VOX releases the PTT,
@@ -400,6 +402,16 @@ void radio_set_channel(const codeplug_channel_t *new_channel)
     }
 }
 
+void radio_retune(void)
+{
+    taskENTER_CRITICAL();
+    if (rs.has_requested) {
+        rs.has_new_channel = true; // the same channel again: tune_channel() moves the receiver (only_retuned())
+    }
+    taskEXIT_CRITICAL();
+    radio_wake();
+}
+
 void radio_monitor(const codeplug_channel_t *channel)
 {
     bool on = (channel != NULL) && codeplug_mode_is_analog(channel->mode);
@@ -470,7 +482,7 @@ const char *radio_state_name(void)
     return rfsm_state_name(fsm.state);
 }
 
-bool radio_is_transmitting(void)
+bool RAM_CODE radio_is_transmitting(void) // also from the systick interrupt (battery.c)
 {
     return rs.is_transmitting;
 }

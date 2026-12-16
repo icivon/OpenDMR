@@ -22,7 +22,7 @@
 #define BOARD_BEEP_PATH_AF_OUT(on, carrier) ((void)0)
 #endif
 #ifndef BOARD_AMP_START_MS
-#define BOARD_AMP_START_MS 75
+#define BOARD_AMP_START_MS 10 // measured 2026-12-09: a 600 ms tone plays whole and as loud with 0 - 75 ms
 #endif
 #ifndef BOARD_PATH_SETTLE_MS
 #define BOARD_PATH_SETTLE_MS 10

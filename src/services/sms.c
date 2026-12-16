@@ -374,7 +374,8 @@ bool sms_send(uint32_t dst, bool group, const char *m17_dst, const char *text)
     (void)m17_dst;
     codeplug_channel_t channel;
     int units = dmr_sms_units(text);
-    if (out.active || (units == 0) || (units > SMS_CHARS) || !radio_get_channel(&channel)) {
+    if (out.active || (units == 0) || (units > SMS_CHARS) || !radio_get_channel(&channel) ||
+        (radio_tx_check() != RADIO_TX_OK)) { // the PTT's checks (Rx Only, the band)
         return false;
     }
     static sms_t m;
@@ -474,13 +475,15 @@ static void received(rx_t *q)
         ack.seq = q->r.seq;
         ack.since = now;
     }
-    uint32_t h = hash(q->r.text) ^ q->src;
-    if ((h == last_hash) && (q->src == last_src) && ((now - last_time) < pdMS_TO_TICKS(REPEAT_MS))) {
+    // M17 has no ID (src 0): its callsign's hash in its place, so another station's same text is not a repeat
+    uint32_t who = (q->mode == SMS_MODE_M17) ? hash(q->peer) : q->src;
+    uint32_t h = hash(q->r.text) ^ who;
+    if ((h == last_hash) && (who == last_src) && ((now - last_time) < pdMS_TO_TICKS(REPEAT_MS))) {
         sms_stats[2]++;
         return;
     }
     last_hash = h;
-    last_src = q->src;
+    last_src = who;
     last_time = now;
     sms_t *m = &sms_last_received; // kept for tests over the cable
     memset(m, 0, sizeof(*m));
@@ -520,7 +523,8 @@ void sms_tick(void)
         rx_out++;
     }
     TickType_t now = xTaskGetTickCount();
-    if (ack.pending && !dmr_data_busy() && ((now - ack.since) >= pdMS_TO_TICKS(ACK_DELAY_MS))) {
+    if (ack.pending && !dmr_data_busy() && ((now - ack.since) >= pdMS_TO_TICKS(ACK_DELAY_MS)) &&
+        (radio_tx_check() == RADIO_TX_OK)) { // else dropped below when its time is up
         if (dmr_sms_build_ack(&tx, trxDMRID, ack.dst, ack.seq) && dmr_data_send(&tx)) {
             sms_stats[3]++;
             ack.pending = false;

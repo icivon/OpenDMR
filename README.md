@@ -65,20 +65,30 @@ DMR 热点（MMDVM）、VOX、可自定义的按键……见 [使用说明书](d
    默认分支是开发分支 `develop`；要发布版的源码加 `-b main`（或 `-b v<版本>`）。
    已经 clone 的，在根目录运行 `git submodule update --init`。
 
-2. 工具链（不在仓库里）：**玄铁 Xuantie-800 GCC 13.3.0（csky-elfabiv2）**，随 C-Sky Development Suite (CDS) 5.2.21
-   提供，注册后从 <https://www.xrvm.cn/community/download?versionId=4498138066258563072> 下载。
-   把 CDS 自带的 MinGW 目录放到仓库根目录的 `toolchain/`，得到 `toolchain/MinGW/csky-elfabiv2-tools/bin` 和
-   `toolchain/MinGW/msys/1.0/bin`（make）。
+2. 工具链（不在仓库里）：**GNU GCC 13.3.0 + binutils 2.42 + newlib 4.2.0（csky-elfabiv2）**，由
+   [tools/toolchain/build.sh](tools/toolchain/build.sh) 从 GNU 官方源码编译（源码包校验 SHA-256）。
 
-   `make` 会检查镜像是 CK803S 代码，否则报错停下（`make check-cpu`）：没有 `csky-elfabiv2-gcc` 驱动的工具链会丢掉
-   `-mcpu` 和 multilib，链上 ck810 的 libc，电台启动不了。`ALLOW_WRONG_CPU=1` 把检查降为警告（确有其他目标时用）。
+   - Windows：从 [Releases](https://github.com/va3bpf/OpenDMR/releases/tag/toolchain-gcc-13.3.0) 下载
+     `csky-gnu-win64.zip`（或在 Linux / WSL 里用 [tools/toolchain/build-windows.sh](tools/toolchain/build-windows.sh)
+     自己编），解压到仓库根目录，得到 `toolchain/csky-gnu-win64/bin`。make 用 MSYS2（<https://www.msys2.org>）的：
+     在 MSYS2 终端里运行 `pacman -S make`。
+   - Linux / WSL（x86_64，glibc 2.34 以上，如 Ubuntu 22.04）：从同一个 Release 下载 `csky-gnu-linux-x86_64.tar.xz`，
+     `tar xf csky-gnu-linux-x86_64.tar.xz -C ~ && mv ~/csky-gnu-linux-x86_64 ~/csky-gnu`。或者自己编：
+     `sudo apt install build-essential texinfo bison flex libgmp-dev libmpfr-dev libmpc-dev wget xz-utils`，
+     然后 `tools/toolchain/build.sh`（8 核约 45 分钟），装到 `~/csky-gnu`。
 
-3. 把这两个目录加到 PATH，在 `src/` 里运行 `make`：
+   两种工具链编出的固件逐字节相同。`make` 会检查镜像是 CK803S 代码，否则报错停下（`make check-cpu`）：没有
+   `csky-elfabiv2-gcc` 驱动的工具链会丢掉 `-mcpu` 和 multilib，链上 ck810 的 libc，电台启动不了。
+   `ALLOW_WRONG_CPU=1` 把检查降为警告（确有其他目标时用）。
+
+3. 把工具链和 make 加到 PATH，在 `src/` 里运行 `make`：
 
    ```powershell
-   $env:PATH = "$PWD\toolchain\MinGW\csky-elfabiv2-tools\bin;$PWD\toolchain\MinGW\msys\1.0\bin;$env:PATH"
+   $env:PATH = "$PWD\toolchain\csky-gnu-win64\bin;C:\msys64\usr\bin;$env:PATH"
    cd src; make
    ```
+
+   Linux / WSL：`cd src && make CROSS=~/csky-gnu/bin/csky-elfabiv2-`。
 
 输出 `src/build/opendmr.bin`（另有 `.elf`、`.map`，和带原厂升级模式文件头的 `opendmr_BFUV32.bin`）。
 声码器由 `src/Makefile` 直接从 `vocoder/c/ambe/` 编进来。中文字库文件：`py tools/fonts/mkfont_pack.py` → `tools/fonts/build/cjk.bin`；语言和字库由 CPS（或
@@ -161,7 +171,7 @@ py tools\release\make_release.py --publish    # 再建 GitHub Release（tag v<�
 | `ysf/`、`src/services/ysf_*` | 自己写的，依据八重洲公开的《Amateur Radio Digital Standards》；MMDVMHost 等开源实现只读了文档和事实（数值、表格），没有用代码。语音用 AMBE+2，同 `vocoder/` |
 | `dstar/`、`src/services/dstar_*` | 自己写的，依据 JARL 公开的 D-STAR 标准 STD 7.0；DSD 的帧头代码是 GPL，没有用；MMDVM 只用了串口协议的事实。语音是 AMBE 3600x2400（DVSI 的技术，同 `vocoder/`），码表来自 mbelib（ISC） |
 | `nxdn/`、`src/services/nxdn_*` | 自己写的，只依据公开的 NXDN TS 1-A 规范，没有用别人的代码。NXDN 的语音用 AMBE+2，同 `vocoder/` |
-| 字体 `tools/fonts/ttf/` | Roboto Condensed、Noto Sans SC，都是 SIL Open Font License 1.1（许可文本在同一目录） |
+| 字体 `tools/fonts/ttf/` | Roboto Condensed、Noto Sans SC、Saira、Atkinson Hyperlegible，都是 SIL Open Font License 1.1（许可文本在同一目录） |
 
 所以整个固件目前**不能商用**：要商用，至少要重写 DMR 引擎和热点，并确认 AMBE+2 的专利。
 
@@ -171,6 +181,7 @@ OpenDMR 是业余时间做的免费项目，开发和测试要花不少时间和
 
 - **微信赞赏**：扫下面的赞赏码
 - **Ko-fi**（信用卡等，国外用户）：<https://ko-fi.com/opendmr>
+- **PayPal**（可用 PayPal 余额，不需要信用卡）：<https://paypal.me/va3bpf>
 
 <p align="center">
   <img src="docs/donate/wechat.jpg" width="240" alt="微信赞赏码">

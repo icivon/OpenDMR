@@ -45,7 +45,7 @@ const char *trx_chip_name(void); // "FD6818", "FD6818B"; NULL: an unknown ID (th
 void trx_start_ids(uint16_t *id, uint16_t *reg_3d); // 0x00 (the ID) and 0x3D as read at power on
 bool trx_rx_inverted(void); // the HR_C7000's RF_MODE receive inversion (bit 15), by the chip
 void trx_set_fm(uint8_t rx_volume); // the FM settings; rx_volume: the factory analog receive level (0x48)
-void trx_set_dmr(void);             // the DMR settings (bandwidth: DMR whatever "wide" says, until trx_set_fm())
+void trx_set_dmr(void);             // the DMR settings (bandwidth: DMR's, 25 kHz's if "wide", until trx_set_fm())
 // The analog demodulator (trx_set_fm() sets FM): AM, or SSB (USB and LSB alike, the tuning picks the sideband).
 // Receive only: AM and SSB use the 12.5 / 6.25 kHz filters whatever "wide" says.
 typedef enum {
@@ -54,8 +54,12 @@ typedef enum {
     TRX_DEMOD_SSB,
 } trx_demod_t;
 void trx_set_demod(trx_demod_t demod);
+void trx_am_gain_reset(void);   // AM: the gain from the top again (a retune)
+uint8_t trx_am_gain_step(void); // AM, every 25 ms: the gain set from the RSSI; the dB taken off (0 outside AM)
 
 
+// The reference crystal's error taken off every frequency word from now on (freq_cal.h): ppb, positive raises them
+void trx_set_correction(int32_t ppb);
 // radioSetFrequency(): AF muted, the band, the frequency, the bandwidth, receive on
 void trx_set_frequency(uint32_t frequency, bool wide);
 // Receiving, to a frequency a little apart (the same band and bandwidth: the satellites' Doppler correction, the VFO
@@ -71,6 +75,9 @@ void trx_idle(void);          // neither receive nor transmit (the audio muted)
 void trx_set_volume(uint8_t rx_volume);
 void trx_set_mic_gain(uint8_t gain);
 void trx_transmit_prepare(void);
+// FM, after trx_transmit_prepare(): the deviation from the factory calibration (factory_cal_fm_deviation()); 0: none,
+// the driver's fixed value stays
+void trx_fm_tx_cal(uint8_t deviation);
 void trx_transmit(bool wide);
 void trx_dmr_burst_tx(uint32_t frequency); // DMR, each burst (the stock RF task)
 void trx_dmr_burst_rx(uint32_t frequency);
@@ -82,6 +89,10 @@ void trx_tx_tone_hz(uint16_t hz);             // Tone1 to another frequency (the
 void trx_tx_tail(bool dcs, bool phase_shift); // the tail: DCS 134.4 Hz; CTCSS shifted 240 degrees, or 55 Hz
 void trx_tx_tail_end(void);                   // after the transmission
 void trx_tx_fsk(const uint8_t *data, uint32_t length, bool wide); // FFSK 1200 / 1800 Hz (MDC1200), waits till sent
+void trx_tx_baseband(bool on); // modulated by the baseband (DC coupled, SSB) instead of the mic; off: as before
+void trx_ssb_baseband(void);     // with the DMR settings: the SSB demodulator's audio to the baseband (ssb_radio.c)
+// The RF gain fixed: the AGC at index 3, its gains (LNA short 9:8, LNA 7:5, mixer 4:3, PGA 2:0) these
+void trx_rf_gain(uint16_t gains);
 void trx_af_out(bool on);     // the receive audio out (the squelch)
 
 // Signal and noise, raw (RSSI 0x67 / 2, noise 0x65 low byte); in a critical section a register

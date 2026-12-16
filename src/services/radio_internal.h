@@ -89,10 +89,12 @@ typedef struct {
     volatile uint32_t p25_follow_frequency;
     volatile uint32_t p25_follow_generation;
     bool nxdn_running;             // the NXDN receiver runs (nxdn_radio.c)
+    bool aprs_running;             // the APRS receiver runs (aprs_radio.c, on an FM channel: aprs_rx_update())
     bool m17_running;              // the M17 receiver runs (m17_radio.c)
     bool ysf_running;              // the YSF receiver runs (ysf_radio.c)
     bool dstar_running;            // the D-STAR receiver runs (dstar_radio.c)
     bool dmrs_running;             // the DMR receiver in software runs (dmr_soft.c)
+    bool ssbs_running;             // USB / LSB received through the CPU (ssb_radio.c)
     volatile bool is_transmitting;
     // The backend of each kind of transmission: the PTT's is the channel's (apply_channel(), never while
     // transmitting), the beacon's and the data burst's set once (radio_init())
@@ -103,6 +105,7 @@ typedef struct {
     volatile bool speaker_open;    // the squelch open: the carrier, and the tone if one is set
     volatile bool is_scanning;     // the UI scans (radio_set_scanning())
     volatile bool dual_watch;      // the scan is the dual watch's (radio_set_dual_watch()): P25 trunk following too
+    volatile bool dual_watch_held; // the dual watch stays on its path (a signal, the hang): the APRS receiver there
     // The monitor (radio_monitor()): the squelch of this frequency and mode held open, its tone not checked
     volatile bool monitor;
     uint32_t monitor_freq;
@@ -132,6 +135,7 @@ bool is_wide(void);
 void post_signal(void);
 void lna(bool on, uint32_t frequency);
 void squelch_close(void);
+void standby_led_pass(void); // receiving: the standby LED's flash (#415)
 void receive_on(void);
 void apply_channel(void);
 void tune_channel(const codeplug_channel_t *next, bool valid);
@@ -144,6 +148,8 @@ void rx_beep_end_check(void);
 void quiet_check(void);
 void broadcast_check(void);
 void squelch_check(void);
+void aprs_rx_update(void);
+void aprs_rx_stop(void);
 void dmr_signal(void);
 bool scan_sampling(void);
 void scan_sample(void);
