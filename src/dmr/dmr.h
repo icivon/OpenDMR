@@ -55,7 +55,9 @@ void dmr_set_own_id(uint32_t id); // the DMR ID changed (number entry)
 bool dmr_is_transmitting(void); // asked or still ending
 bool dmr_has_sync(void);        // a DMR signal's timeslots found (scan; kept after the signal)
 bool dmr_channel_busy(void);    // a DMR call on the channel now (its timeslots followed)
-bool dmr_repeater_failed(void); // the repeater didn't wake up
+bool dmr_repeater_failed(void);   // the repeater didn't wake up
+bool dmr_repeater_mode(void);     // the channel transmits to a repeater (RMO: RX and TX apart, not forced DMO)
+void dmr_repeater_answer_beep(bool on); // repeater mode: the start beep once it answers (before the PTT)
 
 // APRS over DMR: one LRRP position report to a gateway, reusing the current DMR channel. Coordinates are 1e-7 degrees.
 // A data transmission (dmr_data.h: APRS, text messages): queued for the radio's next chance (repeater mode: woken

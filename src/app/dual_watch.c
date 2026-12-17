@@ -47,9 +47,8 @@
  * option stays on, also over a power off during the scan (#198, #204). SK2 + the right key turns it off ("Close" on
  * its soft key while SK2 is held). Off: the home screen is the selected path.
  *
- * The PTT: on the path heard last for DW_FOLLOW_MS after its signal (the answer), else on the selected path. A path
- * chosen with UP / DOWN takes the PTT at once (also during the hang after our own transmission), until a signal is
- * heard again.
+ * The PTT: always on the selected path, the one chosen with UP / DOWN; a signal on the other path never moves it
+ * (#574: the user's choice, not what is heard).
  */
 
 #include <stdio.h>
@@ -94,7 +93,6 @@
 #define DW_CHECK_FM_MS    500   // carrier seen: time for the squelch and the tone to open the audio
 #define DW_CHECK_DMR_MS   1500  // sync seen: time for the voice (1 superframe + 1 timeslot, 4 times)
 #define DW_HANG_MS        3000  // after the signal, on that path, for the answer
-#define DW_FOLLOW_MS      10000 // the transmission follows the path heard during this time after its signal
 #define DW_REDRAW_RX_MS   250
 #define SQUELCH_MIN          1 // codeplug sql: 0 the band default, 1 .. 21: 0 .. 100 % (as the channel screen)
 #define SQUELCH_PERCENT_STEP 5
@@ -135,12 +133,9 @@ static int current = 0;
 static state_t state = STATE_WATCHING;
 static uint32_t state_ms;  // when the path was tuned, or the state started
 static uint32_t signal_ms; // the last time the signal was there
-static int heard = -1;     // the path heard last
-static uint32_t heard_ms;
 static uint32_t redraw_ms;
 static bool opening = false;     // turned on: the home screen's channel or VFO becomes the selected path, on top
 static bool transmitted = false; // the transmit screen was pushed: back from it, stay on that path
-static bool chosen = false;      // UP / DOWN chose the selected path after the last signal: the PTT is there
 static bool sk2_held = false;    // the right soft key says "Close" (SK2 + the right key turns the dual watch off)
 static bool scan_paused = false; // a scan started on the home screen: off until it stops, the option kept on
 // The squelch of each channel path as it was on the home screen (changed with the keys there), kept while the dual
@@ -359,23 +354,6 @@ static void tune_path(int i, uint32_t now)
     path_target(i);
 }
 
-static int tx_path(uint32_t now)
-{
-    if (paths_same()) {
-        return selected(); // one path watched: shown twice, the PTT tag on the selected panel
-    }
-    if (chosen) {
-        return selected(); // chosen with UP / DOWN since the last signal
-    }
-    if ((state == STATE_RECEIVING) || (state == STATE_HANG)) {
-        return current;
-    }
-    if ((heard >= 0) && ((now - heard_ms) < DW_FOLLOW_MS)) {
-        return heard; // the answer
-    }
-    return selected();
-}
-
 static bool dmr(void)
 {
     return paths[current].channel.mode == CODEPLUG_MODE_DMR;
@@ -441,9 +419,6 @@ static bool watch(uint32_t now)
             if (radio_audio_heard()) {
                 state = STATE_RECEIVING;
                 signal_ms = now;
-                heard = current;
-                heard_ms = now;
-                chosen = false; // a signal again: the answer follows it
             } else {
                 if (state == STATE_RECEIVING) {
                     state = STATE_HANG;
@@ -559,8 +534,6 @@ static void select_path(int i)
     }
     set_selected(i);
     settings_changed();
-    chosen = true; // the PTT on it now, not on the path just heard or transmitted on (DW_FOLLOW_MS)
-    heard = -1;
     if (state == STATE_HANG) {
         state = STATE_WATCHING; // the hang after the other path's signal or our transmission ended
     }
@@ -572,19 +545,17 @@ static void select_path(int i)
     }
 }
 
-// The PTT: on the transmit path, then stay on it for the answer
+// The PTT: on the selected path, then stay on it for the answer
 static void transmit(void)
 {
     uint32_t now = systime_get_ms();
-    int p = tx_path(now);
+    int p = selected();
 
     if (p != current) {
         tune_path(p, now);
     }
     state = STATE_HANG;
     signal_ms = now;
-    heard = p;
-    heard_ms = now;
     transmitted = true;
     tx_screen_open(text(TEXT_DUAL_WATCH), paths[p].name, &paths[p].channel);
 }
@@ -935,8 +906,8 @@ static void draw(void)
 
     status.state = frame_receiving() ? BARS_RECEIVING : BARS_IDLE;
     bars_draw_status(&status);
-    draw_panel(0, tx_path(ui_frame_ms()));
-    draw_panel(1, tx_path(ui_frame_ms()));
+    draw_panel(0, selected());
+    draw_panel(1, selected());
     if (typing) {
         bars_draw_keys(text(TEXT_UI_OK), text(TEXT_UI_DELETE)); // as on the home screens
     } else {
@@ -964,7 +935,7 @@ void dual_watch_info(dual_watch_info_t *info)
     info->path[1] = path_ref(1);
     info->selected = selected();
     info->current = current;
-    info->tx = tx_path(systime_get_ms());
+    info->tx = selected();
     info->state = STATES[state];
 }
 

@@ -375,8 +375,8 @@ void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const 
 // status_item on the status bar (or NULL), to_right right of the destination (or NULL), position on the header's
 // right (or NULL: the caller's position when the call carries one)
 static void draw_callsign_call(const char *mode, const char *src, const char *to, const char *status_item,
-                               const char *to_right, const char *position, const char *channel_name,
-                               const char *power)
+                               const char *to_right, const char *country, const char *position,
+                               const char *channel_name, const char *power)
 {
     const font_t *call_font; // callsign_font()
     bars_status_t status = {.state = BARS_RECEIVING};
@@ -396,8 +396,26 @@ static void draw_callsign_call(const char *mode, const char *src, const char *to
     draw_text(IN_X, CALLSIGN_Y + (font_roboto44_bold.ascent - call_font->ascent), callsign, call_font, FONT_ALIGN_LEFT,
               src[0] ? THEME_COLOUR_TEXT : THEME_COLOUR_TEXT_LABEL);
 
-    // The caller's position under the callsign, centred as on the DMR card (not a new line in the header)
-    if (position && position[0]) {
+    // Under the callsign: its country (from the callsign, #571) on the left, the caller's position on the right
+    // as on the DMR card's country line; the position alone centred (not a new line in the header)
+    if (country && country[0]) {
+        const int32_t in_width = FB_WIDTH - WIDGET_SAFE - 8 - IN_X;
+        int32_t country_width = in_width;
+
+        if (position && position[0]) {
+            int32_t right = IN_X + in_width - font_text_width(&font_roboto20, position);
+
+            draw_text(right, CARD_Y + 44, position, &font_roboto20, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_SECOND);
+            right -= ICONS_WIDTH + 4;
+            icons_draw(right, CARD_Y + 44 + ((font_roboto20.line_height - ICONS_SIZE) / 2), ICONS_LOCATION,
+                       THEME_COLOUR_RX);
+            country_width = right - 10 - IN_X;
+        }
+        if (country_width > 0) {
+            draw_text_fitted(IN_X, CARD_Y + 44, country, &font_roboto20, country_width,
+                             DETAIL_COLOURS[DETAIL_COUNTRY]);
+        }
+    } else if (position && position[0]) {
         draw_text(FB_WIDTH / 2, CARD_Y + 44, position, &font_roboto20, FONT_ALIGN_CENTER, THEME_COLOUR_TEXT_SECOND);
     }
 
@@ -414,7 +432,8 @@ void qso_panel_draw_m17(const m17_call_t *call, const char *channel_name, const 
 {
     const char *to = (strcmp(call->dst, "ALL") == 0) ? text(TEXT_ALL_CALL) : call->dst;
 
-    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, NULL, channel_name, power);
+    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, dmr_country_of_callsign(call->src),
+                       NULL, channel_name, power);
 }
 
 void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power)
@@ -430,7 +449,8 @@ void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const 
         position = location;
     }
     snprintf(dgid, sizeof(dgid), "DG-ID %u", (unsigned)call->dgid);
-    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, position, channel_name, power);
+    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, dmr_country_of_callsign(call->src),
+                       position, channel_name, power);
 }
 
 void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, const char *power)
@@ -444,7 +464,8 @@ void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, co
     } else {
         snprintf(src, sizeof(src), "%s", call->my1);
     }
-    draw_callsign_call("D-STAR", src, to, NULL, rpt, NULL, call->msg[0] ? call->msg : channel_name, power);
+    draw_callsign_call("D-STAR", src, to, NULL, rpt, dmr_country_of_callsign(call->my1), NULL,
+                       call->msg[0] ? call->msg : channel_name, power);
 }
 
 void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, const char *power)

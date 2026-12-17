@@ -28,8 +28,8 @@
 
 /*
  * OpenDMR, screen: the signal strength (menuRSSIScreen.c, DM-32 drawing; docs/manual rssi.png): status bar,
- * the title line with the mode on its box, the dBm value large, the S meter of the receive screens, the
- * frequency; * shows the raw signal and noise values too. Left or right key: back.
+ * the title line, the dBm value large, the S meter of the receive screens, the frequency; * shows the raw signal
+ * and noise values too. Left or right key: back.
  *
  * The values come from the radio service (radio.h), read every RSSI_SCREEN_REFRESH_MS (as the main firmware); the
  * screen is drawn again only when they changed.
@@ -52,8 +52,6 @@
 #define METER_Y     132
 #define LINE_Y      206
 #define FREQ_Y      202 // the frequency's line top: its digits' ink (Saira 30: rows 14 - 35) from row 216
-#define MODE_BOX_DY (-1) // the mode's box on the title line (roboto17: 21 rows)
-#define MODE_BOX_H  22
 #define RAW_Y       250
 
 static rssi_signal_t shown;
@@ -69,7 +67,6 @@ static void read_signal(rssi_signal_t *out)
     out->shown = radio_signal();
     out->open = radio_is_receiving();
     out->rx_freq = radio_rx_frequency();
-    out->digital = radio_channel_is_dmr();
 }
 
 static void enter(void *arg)
@@ -125,14 +122,8 @@ static void draw(void)
 
     bar.state = (meter.open ? BARS_RECEIVING : BARS_IDLE);
     bars_draw_status(&bar);
-    // The title line, the mode received on its box on the right (with the frequency, below)
+    // The title line: no mode, the signal strength is the same in all (#577)
     header_line_draw(HEADER_LINE_Y, text(TEXT_RSSI), NULL);
-    if (shown.rx_freq != 0) {
-        const font_t *mode_font = &font_roboto17_bold;
-
-        (void)mode_box_draw(FB_WIDTH - WIDGET_SAFE - mode_box_width(mode_font), HEADER_LINE_Y + MODE_BOX_DY,
-                            MODE_BOX_H, (shown.digital ? "DMR" : "FM"), mode_font);
-    }
 
     // The value large, in the receive colour while the squelch is open: dBm, the unit on the same baseline
     if (shown.valid) {

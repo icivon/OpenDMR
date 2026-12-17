@@ -294,6 +294,55 @@ static bool dch_get(const uint8_t *frame, int n, int second, uint8_t *data)
     return true;
 }
 
+int ysf_caller_offset(const ysf_fich_t *f)
+{
+    if (f->fi == YSF_FI_HC || (f->fi == YSF_FI_CC && f->dt == YSF_DT_VD1 && f->fn == 0)) {
+        return YSF_CALL_LEN;
+    }
+    if (f->fi == YSF_FI_CC && f->dt == YSF_DT_VD2 && f->fn == 1) {
+        return 0;
+    }
+    return -1;
+}
+
+void ysf_caller_update(ysf_caller_t *caller, const ysf_fich_t *f, const uint8_t *dch)
+{
+    if ((f->fi != YSF_FI_HC) && (f->fi != YSF_FI_CC)) {
+        return;
+    }
+    if (f->fi == YSF_FI_HC) {
+        memset(caller, 0, sizeof(*caller));
+    }
+    caller->valid = true;
+    caller->dgid = f->sc;
+
+    int offset = ysf_caller_offset(f);
+    if (dch && offset >= 0) {
+        char source[YSF_CALL_LEN + 1] = {0};
+        ysf_callsign(dch + offset, source);
+        if (source[0]) {
+            memcpy(caller->source, source, sizeof(caller->source));
+        }
+    }
+}
+
+void ysf_caller_decode(ysf_caller_t *caller, const uint8_t frame[YSF_FRAME_DIBITS])
+{
+    ysf_fich_t f;
+    uint8_t metric;
+    if (!fich_get(frame, &f, &metric)) {
+        return;
+    }
+
+    uint8_t dch[2 * YSF_CALL_LEN];
+    const uint8_t *valid_dch = NULL;
+    int offset = ysf_caller_offset(&f);
+    if (offset >= 0 && dch_get(frame, offset + YSF_CALL_LEN, 0, dch)) {
+        valid_dch = dch;
+    }
+    ysf_caller_update(caller, &f, valid_dch);
+}
+
 /* ---- V/D mode 2 voice ---- */
 
 static void vd2_voice_put(const uint8_t d49[49], uint8_t *frame, int j)

@@ -505,11 +505,6 @@ bool radio_get_channel(codeplug_channel_t *out)
     return valid;
 }
 
-bool radio_channel_is_dmr(void)
-{
-    return rs.has_requested && (rs.requested.mode == CODEPLUG_MODE_DMR);
-}
-
 bool radio_p25_follow_allowed(void)
 {
     codeplug_channel_t channel;

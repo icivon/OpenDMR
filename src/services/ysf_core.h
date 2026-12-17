@@ -49,6 +49,18 @@ typedef struct {
 void ysf_fich_pack(const ysf_fich_t *f, uint8_t out[4]);
 void ysf_fich_unpack(const uint8_t in[4], ysf_fich_t *f);
 
+// Caller metadata for a hotspot call. A valid FICH supplies a DG-ID before the callsign is known.
+typedef struct {
+    char source[YSF_CALL_LEN + 1];
+    uint8_t dgid;
+    bool valid;
+} ysf_caller_t;
+
+// Return the caller field position in DCH-1, or -1 if the frame has no caller field.
+int ysf_caller_offset(const ysf_fich_t *f);
+void ysf_caller_update(ysf_caller_t *caller, const ysf_fich_t *f, const uint8_t *dch);
+void ysf_caller_decode(ysf_caller_t *caller, const uint8_t frame[YSF_FRAME_DIBITS]);
+
 typedef enum {
     YSF_RX_NONE,
     YSF_RX_FICH,  // a frame's FICH in (decoded: fich_ok, or guessed within a call): fich, sync_wrong

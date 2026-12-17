@@ -9,9 +9,11 @@
 
 #define DMR_COUNTRY_FIRST_PREFIX 102
 #define DMR_COUNTRY_PREFIXES     649
-#define DMR_COUNTRIES            181
+#define DMR_COUNTRIES            221
+#define DMR_CALLSIGN_RUNS_SIZE   779
 
-extern const char *const DMR_COUNTRY_NAMES[DMR_COUNTRIES];
+extern const char DMR_COUNTRY_NAMES[]; // NUL ended, one after the other, the last followed by a second NUL
 extern const uint8_t DMR_COUNTRY_OF_PREFIX[DMR_COUNTRY_PREFIXES];
+extern const uint8_t DMR_CALLSIGN_RUNS[DMR_CALLSIGN_RUNS_SIZE];
 
 #endif

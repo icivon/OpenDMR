@@ -318,6 +318,17 @@ bool dmr_repeater_failed(void)
     return (HRC7000GetIsWakingState() == WAKING_MODE_FAILED) || dmr_soft_wake_failed;
 }
 
+bool dmr_repeater_mode(void)
+{
+    return currentRadioDevice->trxDMRModeTx == DMR_MODE_RMO;
+}
+
+// In software only (dmr_soft.c): the engine's transmission (dmr_soft_tx 0) has no beep
+void dmr_repeater_answer_beep(bool on)
+{
+    dmr_soft_answer_beep = on;
+}
+
 // A data transmission (dmr_data.h): in software (dmr_soft.c) while the software receiver runs, else by the engine
 // (12 bursts at most)
 bool dmr_data_send(const dmr_data_tx_t *tx)

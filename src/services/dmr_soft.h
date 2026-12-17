@@ -58,6 +58,8 @@ bool dmr_soft_has_sync(void);     // a DMR signal's time line followed (scan)
 bool dmr_soft_busy(void);         // a call on the channel now
 // repeater mode: the repeater didn't answer the wake-ups (the PTT pressed again clears it)
 extern volatile bool dmr_soft_wake_failed;
+// repeater mode: the start beep once the repeater answers, before the voice (set before the PTT, its release clears it)
+extern volatile bool dmr_soft_answer_beep;
 // repeater mode's timing: our burst's start on the air, the repeater's as received less this (us); counters
 extern volatile int32_t dmr_soft_rmo_lead_us;
 extern volatile uint32_t dmr_soft_rmo_stats[6];

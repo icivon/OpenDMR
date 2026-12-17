@@ -440,7 +440,8 @@ void sound_tx_tones_save(void)
     }
 }
 
+// until the beep is out of the FIFO: a transmission after it would cut its end (voice_play.c)
 bool sound_is_playing(void)
 {
-    return playing || (next != NULL);
+    return playing || (next != NULL) || voice_play_beep_busy();
 }

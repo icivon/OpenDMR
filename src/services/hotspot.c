@@ -32,7 +32,7 @@
  */
 
 /*
- * OpenDMR, service: the DMR hotspot (hotspot.h), from the main firmware's functions/hotspot.c and
+ * OpenDMR, service: the DMR and YSF hotspot (hotspot.h), from the main firmware's functions/hotspot.c and
  * user_interface/uiHotspot.c (OpenGD77, VK3KYY / F1RMB; the USB link of the other radios, commented out there on the
  * DM-32). The MMDVM protocol, the frame coding (BPTC, Reed Solomon, Hamming, embedded LC) and hotspotStateMachine()
  * are kept as they were; here the link is the programming cable, the radio service tunes and keys the radio, and a
@@ -63,9 +63,10 @@
 #include "dmr_compat.h"
 #include "hr_c7000.h"
 #include "hotspot.h"
+#include "ysf_radio.h"
 
 #define HOTSPOT_TASK_PRIORITY 4 // as the radio task: below the HR_C7000 task that takes the frames
-#define HOTSPOT_VERSION       "OpenGD77_HS v0.1.18 (Radio:DM-32, Mode:%s)"
+#define HOTSPOT_VERSION       "OpenGD77_HS v0.1.18 (Radio:DM-32, Mode:%s)%s"
 #define RX_FRAMES             8   // MMDVM frames from the cable, waiting
 #define FRAME_MAX             256
 #define FRAME_GAP_MS          100 // a frame that stopped short: dropped
@@ -132,6 +133,7 @@ enum {
     MMDVM_DMR_START = 0x1DU,
     MMDVM_DMR_ABORT = 0x1EU,
     MMDVM_YSF_DATA = 0x20U,
+    MMDVM_YSF_LOST = 0x21U,
     MMDVM_P25_HDR = 0x30U,
     MMDVM_P25_LDU = 0x31U,
     MMDVM_NXDN_DATA = 0x40U,
@@ -174,6 +176,13 @@ static TaskHandle_t task = NULL;
 static hotspot_status_t status;
 static codeplug_channel_t channel; // the hotspot's (DMR, DMO), and the CW ID's (FM)
 static bool tx_on = false;         // trxTransmissionEnabled of the main firmware: the radio asked to transmit
+#define YSF_RX_QUEUE_SIZE 3
+static uint8_t ysf_rx_queue[YSF_RX_QUEUE_SIZE][MMDVM_HEADER_LENGTH + YSF_HOTSPOT_FRAME_BYTES];
+static bool ysf_rx_ended[YSF_RX_QUEUE_SIZE];
+static uint8_t ysf_rx_head, ysf_rx_count;
+static bool ysf_rx_overflow, ysf_tx_overflow;
+static volatile bool ysf_enabled, frequency_set;
+static uint32_t ysf_last_rx;
 static uint8_t saved_destination_filter;
 static uint8_t saved_cc_ts_filter;
 static uint32_t saved_tg_or_pc;
@@ -217,6 +226,56 @@ bool RAM_CODE hotspot_rx_byte(uint8_t c, bool frame_start)
 static void enqueueUSBData(const uint8_t *data, uint8_t length)
 {
     uart0_write(data, length);
+}
+
+void hotspot_ysf_rx(const uint8_t *dibits, bool ended)
+{
+    taskENTER_CRITICAL();
+    if (running && ysf_enabled) {
+        if (ysf_rx_count < YSF_RX_QUEUE_SIZE) {
+            const uint8_t index = (ysf_rx_head + ysf_rx_count) % YSF_RX_QUEUE_SIZE;
+            ysf_rx_ended[index] = ended;
+            uint8_t *frame = ysf_rx_queue[index];
+            frame[0] = MMDVM_FRAME_START;
+            frame[1] = dibits ? sizeof(ysf_rx_queue[0]) : 3;
+            frame[2] = dibits ? MMDVM_YSF_DATA : MMDVM_YSF_LOST;
+            if (dibits) {
+                frame[3] = 0;
+                for (unsigned i = 0; i < YSF_HOTSPOT_FRAME_BYTES; i++) {
+                    const uint8_t *d = dibits + i * 4;
+                    frame[MMDVM_HEADER_LENGTH + i] = (d[0] << 6) | (d[1] << 4) | (d[2] << 2) | d[3];
+                }
+            }
+            ysf_rx_count++;
+        } else {
+            ysf_rx_overflow = true;
+        }
+    }
+    taskEXIT_CRITICAL();
+}
+
+static void drain_ysf_rx(void)
+{
+    uint8_t frame[sizeof(ysf_rx_queue[0])];
+
+    for (;;) {
+        taskENTER_CRITICAL();
+        bool queued = ysf_rx_count != 0;
+        bool ended = false;
+        if (queued) {
+            ended = ysf_rx_ended[ysf_rx_head];
+            uint8_t *next = ysf_rx_queue[ysf_rx_head];
+            memcpy(frame, next, next[1]);
+            ysf_rx_head = (ysf_rx_head + 1) % YSF_RX_QUEUE_SIZE;
+            ysf_rx_count--;
+        }
+        taskEXIT_CRITICAL();
+        if (!queued) {
+            break;
+        }
+        enqueueUSBData(frame, frame[1]);
+        ysf_last_rx = ended ? 0 : systime_get_ms();
+    }
 }
 
 static void post(void)
@@ -1233,6 +1292,10 @@ static void uiHotspotUpdateScreen(uint8_t rxCommandState)
         status.show = HOTSPOT_SHOW_WAITING;
     } else if (hotspotCwKeying) {
         status.show = HOTSPOT_SHOW_CW;
+    } else if (ysf_enabled) {
+        status.show = ysf_radio_hotspot_sending()
+                          ? HOTSPOT_SHOW_TX
+                          : ((rxCommandState == HOTSPOT_RX_START) ? HOTSPOT_SHOW_RX : HOTSPOT_SHOW_IDLE);
     } else if (tx_on) {
         status.show = HOTSPOT_SHOW_TX;
         status.source = trxDMRID;
@@ -1246,6 +1309,7 @@ static void uiHotspotUpdateScreen(uint8_t rxCommandState)
     } else {
         status.show = HOTSPOT_SHOW_IDLE;
     }
+    status.ysf = ysf_enabled;
     status.pocsag = (hotspotModemState == STATE_POCSAG);
     status.rx_freq = hotspotFreqRx;
     status.tx_freq = hotspotFreqTx;
@@ -1264,6 +1328,12 @@ static void hostConnected(void)
     }
 }
 
+bool hotspot_ysf_tx_allowed(void)
+{
+    return running && ysf_enabled && frequency_set && !stop_asked && (hotspotModemState == STATE_YSF) &&
+           (radio_tx_check() == RADIO_TX_OK);
+}
+
 static void getStatus(void)
 {
     uint8_t buf[16];
@@ -1272,7 +1342,7 @@ static void getStatus(void)
     buf[0] = MMDVM_FRAME_START;
     buf[1] = 13;
     buf[2] = MMDVM_GET_STATUS;
-    buf[3] = (0x02 | 0x20); // DMR and POCSAG enabled
+    buf[3] = ysf_enabled ? 0x04 : (0x02 | 0x20);
     buf[4] = hotspotModemState;
     buf[5] = (((hotspotState == HOTSPOT_STATE_TX_START_BUFFERING) || (hotspotState == HOTSPOT_STATE_TRANSMITTING) ||
                (hotspotState == HOTSPOT_STATE_TX_SHUTDOWN)) ||
@@ -1280,20 +1350,26 @@ static void getStatus(void)
                  ? 0x01
                  : 0x00;
 
-    if (hasRXOverflow()) {
-        buf[5] |= 0x04;
-    }
-    if (hasTXOverflow()) {
-        buf[5] |= 0x08;
+    if (ysf_enabled) {
+        if (ysf_radio_hotspot_sending()) {
+            buf[5] |= 0x01;
+        }
+        taskENTER_CRITICAL();
+        buf[5] |= (ysf_rx_overflow ? 0x04 : 0) | (ysf_tx_overflow ? 0x08 : 0);
+        ysf_rx_overflow = false;
+        ysf_tx_overflow = false;
+        taskEXIT_CRITICAL();
+    } else {
+        buf[5] |= (hasRXOverflow() ? 0x04 : 0) | (hasTXOverflow() ? 0x08 : 0);
     }
 
     buf[6] = 0;                                         // No DSTAR space
     buf[7] = 10;                                        // DMR Simplex
-    buf[8] = (uint8_t)(HOTSPOT_BUFFER_COUNT - wavbuffer_count); // DMR space
-    buf[9] = 0;                                         // No YSF space
+    buf[8] = ysf_enabled ? 0 : (uint8_t)(HOTSPOT_BUFFER_COUNT - wavbuffer_count);
+    buf[9] = ysf_enabled && frequency_set ? ysf_radio_hotspot_space() : 0;
     buf[10] = 0;                                        // No P25 space
     buf[11] = 0;                                        // no NXDN space
-    buf[12] = 1;                                        // virtual space for POCSAG
+    buf[12] = ysf_enabled ? 0 : 1;                      // virtual space for POCSAG
 
     if (!hotspotMmdvmHostIsConnected) {
         hotspotState = HOTSPOT_STATE_INITIALISE;
@@ -1309,31 +1385,49 @@ static uint8_t setConfig(const uint8_t *data, uint8_t length)
         return 4;
     }
 
-    uint32_t tempTXDelay = (data[2] * 10); // MMDVMHost send in 10ms units
-
-    if (tempTXDelay > 1000) { // 1s limit
+    uint32_t tempTXDelay = data[2] * 10u;
+    uint8_t mode = data[3];
+    bool use_ysf = (data[1] & 0x04) != 0;
+    if (tempTXDelay > 1000 || data[6] > 15) {
         return 4;
+    }
+    if (use_ysf) {
+        // The DM-32 can run either DMR or YSF on its single simplex modem.
+        if ((settings.hotspot_type != HOTSPOT_TYPE_MMDVM) || (data[1] & 0x3B) || !(data[0] & 0x80) ||
+            ((mode != STATE_IDLE) && (mode != STATE_YSF))) {
+            return 4;
+        }
+    } else if (mode != STATE_IDLE && mode != STATE_DMR && mode != STATE_CWID && mode != STATE_POCSAG) {
+        return 4;
+    }
+
+    bool mode_changed = ysf_enabled != use_ysf;
+    if (mode_changed) {
+        if (tx_on || hotspotCwKeying || ysf_radio_hotspot_sending()) {
+            return 4;
+        }
+        ysf_radio_hotspot_cancel();
+        taskENTER_CRITICAL();
+        ysf_rx_count = 0;
+        taskEXIT_CRITICAL();
+        ysf_last_rx = 0;
     }
     hotspotTxDelay = tempTXDelay;
-
-    // Only supported mode are DMR, CWID, POCSAG and IDLE
-    switch (data[3]) {
-        case STATE_IDLE:
-        case STATE_DMR:
-        case STATE_CWID:
-        case STATE_POCSAG:
-            break;
-        default:
-            return 4;
+    hotspotModemState = (MMDVM_STATE)mode;
+    ysf_enabled = use_ysf;
+    if (use_ysf) {
+        ysf_radio_hotspot_config((uint16_t)hotspotTxDelay, (data[0] & 0x08) != 0);
     }
-    hotspotModemState = (MMDVM_STATE)data[3];
-
-    uint8_t tmpColorCode = data[6];
-
-    if (tmpColorCode > 15) {
-        return 4;
+    if (mode_changed) {
+        channel.mode = use_ysf ? CODEPLUG_MODE_YSF : CODEPLUG_MODE_DMR;
+        trxSetChannel();
     }
-    colorCode = tmpColorCode;
+    if (use_ysf) {
+        hostConnected();
+        return 0;
+    }
+
+    colorCode = data[6];
     trxSetDMRColourCodeHS(colorCode);
 
     if ((hotspotModemState == STATE_DMR) && (hotspotState == HOTSPOT_STATE_NOT_CONNECTED)) {
@@ -1352,6 +1446,15 @@ static uint8_t setMode(const uint8_t *data, uint8_t length)
         return 4;
     }
     if (hotspotModemState == data[0]) {
+        return 0;
+    }
+
+    if (ysf_enabled) {
+        if ((data[0] != STATE_IDLE) && (data[0] != STATE_YSF)) {
+            return 4;
+        }
+        hotspotModemState = (MMDVM_STATE)data[0];
+        hostConnected();
         return 0;
     }
 
@@ -1381,8 +1484,8 @@ static void getVersion(void)
     buf[2] = MMDVM_GET_VERSION;
     buf[3] = PROTOCOL_VERSION;
 
-    snprintf(buffer, sizeof(buffer), HOTSPOT_VERSION,
-             (settings.hotspot_type == HOTSPOT_TYPE_BLUEDV) ? "BlueDV" : "MMDVM");
+    const bool bluedv = settings.hotspot_type == HOTSPOT_TYPE_BLUEDV;
+    snprintf(buffer, sizeof(buffer), HOTSPOT_VERSION, bluedv ? "BlueDV" : "MMDVM", bluedv ? "" : " YSF");
     for (uint8_t i = 0; buffer[i] != 0x00; i++, count++) {
         buf[count] = (uint8_t)buffer[i];
     }
@@ -1555,7 +1658,7 @@ static void handleHotspotRequest(const uint8_t *currentFrame)
 
         case MMDVM_SEND_CWID:
             err = 5;
-            if (hotspotModemState == STATE_IDLE) {
+            if (!ysf_enabled && (hotspotModemState == STATE_IDLE)) {
                 err = handleCWID(currentFrame + 3, frameLength - 3);
             }
             if (err == 0) {
@@ -1574,7 +1677,7 @@ static void handleHotspotRequest(const uint8_t *currentFrame)
             if ((settings.hotspot_type == HOTSPOT_TYPE_BLUEDV) && (hotspotModemState == STATE_IDLE)) {
                 hotspotModemState = STATE_DMR;
             }
-            err = hotspotModeReceiveNetFrame(currentFrame, 2);
+            err = ysf_enabled ? 4 : hotspotModeReceiveNetFrame(currentFrame, 2);
             if (err == 0) {
                 sendACK(currentFrame[2]);
             } else {
@@ -1599,10 +1702,18 @@ static void handleHotspotRequest(const uint8_t *currentFrame)
             sendACK(currentFrame[2]);
             break;
 
+        case MMDVM_YSF_DATA:
+            if (!hotspot_ysf_tx_allowed() || (frameLength != sizeof(ysf_rx_queue[0]))) {
+                sendNAK(currentFrame[2], 4);
+            } else if (!ysf_radio_hotspot_enqueue(currentFrame + MMDVM_HEADER_LENGTH)) {
+                ysf_tx_overflow = true;
+                sendNAK(currentFrame[2], 5);
+            }
+            break;
+
         case MMDVM_DSTAR_HEADER:
         case MMDVM_DSTAR_DATA:
         case MMDVM_DSTAR_EOT:
-        case MMDVM_YSF_DATA:
         case MMDVM_P25_HDR:
         case MMDVM_P25_LDU:
         case MMDVM_NXDN_DATA:
@@ -1612,7 +1723,7 @@ static void handleHotspotRequest(const uint8_t *currentFrame)
             break;
 
         case MMDVM_POCSAG_DATA:
-            if ((hotspotModemState == STATE_IDLE) || (hotspotModemState == STATE_POCSAG)) {
+            if (!ysf_enabled && ((hotspotModemState == STATE_IDLE) || (hotspotModemState == STATE_POCSAG))) {
                 err = 0;
             }
             if (err == 0) {
@@ -1799,6 +1910,9 @@ static void sendTerminator_LC_Frame(volatile const uint8_t *receivedDMRDataAndAu
 // From the HR_C7000 task, a frame received (hrc7000Tick())
 void hotspotRxFrameHandler(uint8_t *frameBuf)
 {
+    if (ysf_enabled) {
+        return;
+    }
     // 27 audio + 0x0c header + 2 hotspot signalling bytes
     memcpy((uint8_t *)&audioAndHotspotDataBuffer.hotspotBuffer[rfFrameBufWriteIdx], frameBuf, HOTSPOT_BUFFER_SIZE_RX);
     rfFrameBufCount++;
@@ -2201,7 +2315,7 @@ static void hotspotStateMachine(void)
 
 static uint8_t setFreq(const uint8_t *data, uint8_t length)
 {
-    if (length < 9) {
+    if (length < 9 || (ysf_enabled && ysf_radio_hotspot_sending())) {
         return 4;
     }
 
@@ -2213,6 +2327,7 @@ static uint8_t setFreq(const uint8_t *data, uint8_t length)
     uint32_t fRx;
     uint32_t fTx;
 
+    frequency_set = false;
     hotspotState = HOTSPOT_STATE_INITIALISE;
     hostConnected();
 
@@ -2238,7 +2353,8 @@ static uint8_t setFreq(const uint8_t *data, uint8_t length)
     hotspotPowerLevel = (rf_power != 255) ? power_level_of(rf_power) : settings.tx_power_level;
     channel.libre_dmr_power = (rf_power != 255) ? (uint8_t)(hotspotPowerLevel + 1) : 0;
     trxSetChannel();
-    return (radio_tx_check() == RADIO_TX_OK) ? 0 : 4; // out of the band limits of the settings
+    frequency_set = radio_tx_check() == RADIO_TX_OK;
+    return frequency_set ? 0 : 4; // out of the band limits of the settings
 }
 
 static bool hasRXOverflow(void)
@@ -2259,6 +2375,13 @@ static void hotspotInit(void)
     hotspotCurrentRxCommandState = HOTSPOT_RX_UNKNOWN;
     hotspotState = HOTSPOT_STATE_NOT_CONNECTED;
     hotspotModemState = STATE_IDLE;
+    ysf_enabled = false;
+    frequency_set = false;
+    ysf_last_rx = 0;
+    ysf_rx_head = 0;
+    ysf_rx_count = 0;
+    ysf_rx_overflow = false;
+    ysf_tx_overflow = false;
 
     overriddenLCTA[0] = 0;
     overriddenBlocksTA = 0x0;
@@ -2337,6 +2460,8 @@ void hotspot_stop(void)
 // hotspotExit(): the radio as it was; the hotspot screen goes, the home screen's channel goes back to the radio
 static void hotspotExit(void)
 {
+    ysf_enabled = false;
+    ysf_radio_hotspot_cancel();
     radio_tx_signal(0, 0);
     trxDisableTransmission();
     hotspotCwKeying = false;
@@ -2365,7 +2490,9 @@ bool hotspot_active(void)
 
 void hotspot_get_status(hotspot_status_t *out)
 {
+    taskENTER_CRITICAL();
     *out = status;
+    taskEXIT_CRITICAL();
 }
 
 static void hotspot_task(void *arg)
@@ -2394,13 +2521,37 @@ static void hotspot_task(void *arg)
 
         uint32_t now = systime_get_ms();
 
-        for (uint32_t ms = 0; (ms < (now - last_ms)) && running; ms++) {
-            hotspotStateMachine();
+        if (ysf_enabled) {
+            if ((ticksGetMillis() - mmdvmHostLastActiveTime) > MMDVMHOST_TIMEOUT) {
+                hotspotExit();
+            } else if (!stop_asked) {
+                drain_ysf_rx();
+                const bool receiving = ysf_last_rx && (systime_get_ms() - ysf_last_rx < 350u);
+                const uint8_t command = receiving ? HOTSPOT_RX_START : HOTSPOT_RX_IDLE;
+                const bool transmitting = ysf_radio_hotspot_sending();
+                const hotspot_show_t show =
+                    transmitting ? HOTSPOT_SHOW_TX : (receiving ? HOTSPOT_SHOW_RX : HOTSPOT_SHOW_IDLE);
+                ysf_caller_t info = {0};
+                if (transmitting || receiving) {
+                    ysf_radio_hotspot_caller(transmitting, &info);
+                }
+                if (show != status.show || info.valid != status.ysf_caller.valid ||
+                    info.dgid != status.ysf_caller.dgid || strcmp(info.source, status.ysf_caller.source)) {
+                    taskENTER_CRITICAL();
+                    status.ysf_caller = info;
+                    taskEXIT_CRITICAL();
+                    uiHotspotUpdateScreen(command);
+                }
+            }
+        } else {
+            for (uint32_t ms = 0; (ms < (now - last_ms)) && running; ms++) {
+                hotspotStateMachine();
+            }
+            if (running) {
+                cwKeying();
+            }
         }
         last_ms = now;
-        if (running) {
-            cwKeying();
-        }
         if (running && stop_asked) {
             hotspotExit();
         }

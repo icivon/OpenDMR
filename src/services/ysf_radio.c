@@ -65,6 +65,7 @@
 #include "last_heard.h"
 #include "voice_play.h"
 #include "afrx.h"
+#include "hotspot.h"
 
 #define PCM_FRAMES    16  // 320 ms of decoded voice
 #define PLAY_START    1   // frames queued before the playback starts, and the time from the first: the voice segments
@@ -286,18 +287,12 @@ static void on_end(void)
     if (!call.active || !rx.dch_ok[0] || ((f->fi != YSF_FI_HC) && !taken)) {
         return;
     }
-    if (f->fi == YSF_FI_HC) { // CSD1: the destination, the caller
+    int source = ysf_caller_offset(f);
+    if (source >= 0) {
+        set_text(call.src, rx.dch[0] + source);
+    }
+    if (source == YSF_CALL_LEN || (f->dt == YSF_DT_VD2 && f->fn == 0)) {
         set_text(call.dst, rx.dch[0]);
-        set_text(call.src, rx.dch[0] + YSF_CALL_LEN);
-    } else if (f->dt == YSF_DT_VD2) { // 10 bytes by the frame number: 0 the destination, 1 the caller
-        if (f->fn == 0) {
-            set_text(call.dst, rx.dch[0]);
-        } else if (f->fn == 1) {
-            set_text(call.src, rx.dch[0]);
-        }
-    } else if ((f->dt == YSF_DT_VD1) && (f->fn == 0)) { // V/D mode 1: CSD1 in frame 0
-        set_text(call.dst, rx.dch[0]);
-        set_text(call.src, rx.dch[0] + YSF_CALL_LEN);
     }
 }
 
@@ -461,7 +456,7 @@ static void transmit(void)
    Sent as a one-shot data transmission through the receiver's task, like M17's packet mode: the frames go into the
    FIFO, the PTT is keyed once, then the last blocks are sent and the transmitter released. No audio is encoded and
    no DG-ID is touched: the hotspot's gateway reads the digits and switches the room itself. */
-static const afrx_ops_t ops;
+static const afrx_ops_t ops, hotspot_ops;
 static uint8_t dtmf_seq[CODEPLUG_DTMF_CODE_LENGTH];
 static uint8_t dtmf_len;
 
@@ -769,7 +764,9 @@ void ysf_radio_set_gps(bool on)
 
 void ysf_radio_transmit(bool on)
 {
-    afrx_ptt(on);
+    if (afrx_running(&ops)) {
+        afrx_ptt(on);
+    }
 }
 
 bool ysf_radio_transmitting(void)
@@ -817,6 +814,232 @@ static const afrx_ops_t ops = {
     },
 };
 
+/* ---- the serial hotspot ---- */
+
+#define HOTSPOT_TX_FRAMES 4
+#define HOTSPOT_TX_MARGIN 144 // one physical layer block
+
+_Static_assert(YSF_HOTSPOT_FRAME_BYTES * 4 == YSF_FRAME_DIBITS, "YSF frame dimensions");
+
+static uint8_t hotspot_tx[HOTSPOT_TX_FRAMES][YSF_HOTSPOT_FRAME_BYTES];
+static uint8_t hotspot_tx_head, hotspot_tx_count;
+static volatile bool hotspot_tx_cancelled, hotspot_tx_keyed;
+static volatile uint16_t hotspot_tx_delay;
+static volatile bool hotspot_narrow;
+static bool hotspot_rx_active;
+static ysf_caller_t hotspot_callers[2];
+
+static void hotspot_publish_caller(bool transmitting, const ysf_caller_t *info)
+{
+    taskENTER_CRITICAL();
+    hotspot_callers[transmitting] = *info;
+    taskEXIT_CRITICAL();
+}
+
+void ysf_radio_hotspot_caller(bool transmitting, ysf_caller_t *out)
+{
+    taskENTER_CRITICAL();
+    *out = hotspot_callers[transmitting];
+    taskEXIT_CRITICAL();
+}
+
+void ysf_radio_hotspot_config(uint16_t delay_ms, bool low_deviation)
+{
+    hotspot_tx_delay = delay_ms;
+    hotspot_narrow = low_deviation;
+}
+
+void ysf_radio_hotspot_cancel(void)
+{
+    taskENTER_CRITICAL();
+    hotspot_tx_cancelled = true;
+    hotspot_tx_head = 0;
+    hotspot_tx_count = 0;
+    taskEXIT_CRITICAL();
+}
+
+bool ysf_radio_hotspot_ready(void)
+{
+    return afrx_running(&hotspot_ops) && !hotspot_tx_cancelled;
+}
+
+bool ysf_radio_hotspot_sending(void)
+{
+    return hotspot_tx_keyed;
+}
+
+uint8_t ysf_radio_hotspot_space(void)
+{
+    taskENTER_CRITICAL();
+    uint8_t space = ysf_radio_hotspot_ready() ? HOTSPOT_TX_FRAMES - hotspot_tx_count : 0;
+    taskEXIT_CRITICAL();
+    return space;
+}
+
+bool ysf_radio_hotspot_enqueue(const uint8_t data[YSF_HOTSPOT_FRAME_BYTES])
+{
+    taskENTER_CRITICAL();
+    bool room = ysf_radio_hotspot_ready() && (hotspot_tx_count < HOTSPOT_TX_FRAMES);
+    if (room) {
+        uint8_t tail = (hotspot_tx_head + hotspot_tx_count) % HOTSPOT_TX_FRAMES;
+        memcpy(hotspot_tx[tail], data, YSF_HOTSPOT_FRAME_BYTES);
+        hotspot_tx_count++;
+    }
+    taskEXIT_CRITICAL();
+    return room;
+}
+
+static bool hotspot_take(void)
+{
+    uint8_t frame[YSF_HOTSPOT_FRAME_BYTES];
+
+    taskENTER_CRITICAL();
+    bool queued = hotspot_tx_count != 0;
+    if (queued) {
+        memcpy(frame, hotspot_tx[hotspot_tx_head], sizeof(frame));
+        hotspot_tx_head = (hotspot_tx_head + 1) % HOTSPOT_TX_FRAMES;
+        hotspot_tx_count--;
+    }
+    taskEXIT_CRITICAL();
+
+    if (queued) {
+        for (unsigned i = 0; i < sizeof(frame); i++) {
+            for (unsigned j = 0; j < 4; j++) {
+                tx_dibits[4 * i + j] = (frame[i] >> (6 - 2 * j)) & 3;
+            }
+        }
+    }
+    return queued;
+}
+
+static void hotspot_rx_end(void)
+{
+    if (hotspot_rx_active) {
+        hotspot_ysf_rx(NULL, true);
+        hotspot_rx_active = false;
+        hotspot_publish_caller(false, &(ysf_caller_t){0});
+    }
+}
+
+static void hotspot_dibit(void *ctx, int dibit)
+{
+    (void)ctx;
+    if (dibit == P25_DEMOD_LOST) {
+        hotspot_rx_end();
+        ysf_rx_reset(&rx);
+        return;
+    }
+
+    switch (ysf_rx_dibit(&rx, (uint8_t)dibit)) {
+        case YSF_RX_FRAME: {
+            bool ended = rx.fich_ok && rx.fich.fi == YSF_FI_TC;
+            if (rx.fich_ok && !ended) {
+                ysf_caller_t info;
+                ysf_radio_hotspot_caller(false, &info);
+                ysf_caller_update(&info, &rx.fich, rx.dch_ok[0] ? rx.dch[0] : NULL);
+                hotspot_publish_caller(false, &info);
+            } else if (ended) {
+                hotspot_publish_caller(false, &(ysf_caller_t){0});
+            }
+            hotspot_ysf_rx(rx.dib, ended);
+            last_frame = xTaskGetTickCount();
+            hotspot_rx_active = !ended;
+            break;
+        }
+        case YSF_RX_LOST:
+            hotspot_rx_end();
+            break;
+        default:
+            break;
+    }
+}
+
+static void hotspot_rx_init(void)
+{
+    p25_demod_init_sync(&dm, hotspot_dibit, NULL, &DEMOD_SYNC);
+    ysf_rx_init(&rx);
+    hotspot_rx_active = false;
+    hotspot_publish_caller(false, &(ysf_caller_t){0});
+}
+
+static void hotspot_poll(void)
+{
+    if (hotspot_rx_active && ((xTaskGetTickCount() - last_frame) >= pdMS_TO_TICKS(CALL_TIMEOUT))) {
+        hotspot_rx_end();
+    }
+
+    taskENTER_CRITICAL();
+    bool queued = hotspot_tx_count != 0;
+    taskEXIT_CRITICAL();
+    if (queued) {
+        afrx_ptt(true);
+    }
+}
+
+static void hotspot_transmit(void)
+{
+    afrx_ptt(false);
+    if (!hotspot_ysf_tx_allowed() || !hotspot_take()) {
+        return;
+    }
+
+    ysf_caller_t info = {0};
+    ysf_caller_decode(&info, tx_dibits);
+    hotspot_publish_caller(true, &info);
+    afrx_fifo_prepare(hotspot_narrow ? ysf_tx_dev / 2 : ysf_tx_dev);
+    // Limit lead-in to the capacity available before keying, and keep at least 40 ms.
+    uint8_t lead_block[HOTSPOT_TX_MARGIN];
+    unsigned lead = hotspot_tx_delay * 48u / 10u;
+    if (lead < 192) {
+        lead = 192;
+    } else if (lead > YSF_FRAME_DIBITS) {
+        lead = YSF_FRAME_DIBITS;
+    }
+    ysf_tx_preamble(lead_block, sizeof(lead_block));
+    while (lead != 0) {
+        unsigned count = lead < sizeof(lead_block) ? lead : sizeof(lead_block);
+        p25_phy_tx_put(lead_block, count);
+        lead -= count;
+    }
+    p25_phy_tx_put(tx_dibits, YSF_FRAME_DIBITS);
+    bool keyed = !hotspot_tx_cancelled && afrx_fifo_key(false);
+    hotspot_tx_keyed = keyed;
+    while (keyed && !hotspot_tx_cancelled && p25_phy_tx_underrun == 0) {
+        if (p25_phy_tx_room() >= YSF_FRAME_DIBITS + HOTSPOT_TX_MARGIN && hotspot_take()) {
+            p25_phy_tx_put(tx_dibits, YSF_FRAME_DIBITS);
+            ysf_caller_decode(&info, tx_dibits);
+            hotspot_publish_caller(true, &info);
+        } else if (p25_phy_tx_level() <= HOTSPOT_TX_MARGIN) {
+            break;
+        } else {
+            vTaskDelay(pdMS_TO_TICKS(2));
+        }
+    }
+    const bool cancelled = hotspot_tx_cancelled;
+    if (keyed && cancelled) {
+        p25_phy_tx_end();
+    }
+    afrx_fifo_finish(keyed && !cancelled);
+    hotspot_tx_keyed = false;
+}
+
+static const afrx_ops_t hotspot_ops = {
+    .bw = AFREC_BW_FLAT,
+    .overlay = OVERLAY_AMBE,
+    .rx_init = hotspot_rx_init,
+    .samples = samples,
+    .poll = hotspot_poll,
+    .end_call = hotspot_rx_end,
+    .transmit = hotspot_transmit,
+};
+
+void ysf_radio_hotspot_start(void)
+{
+    ysf_radio_hotspot_cancel();
+    hotspot_tx_cancelled = false;
+    afrx_start(&hotspot_ops);
+}
+
 void ysf_radio_start(void)
 {
     if (afrx_start(&ops)) {
@@ -829,6 +1052,11 @@ void ysf_radio_start(void)
 
 void ysf_radio_stop(void)
 {
+    if (afrx_running(&hotspot_ops)) {
+        ysf_radio_hotspot_cancel();
+        afrx_stop();
+        return;
+    }
     if (!afrx_running(&ops)) {
         return;
     }

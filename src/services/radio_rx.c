@@ -58,6 +58,7 @@
 #include "aprs.h"
 #include "m17_radio.h"
 #include "ysf_radio.h"
+#include "hotspot.h"
 #include "dstar_radio.h"
 #include "dmr_soft.h"
 #include "ssb_radio.h"
@@ -789,7 +790,11 @@ void tune_channel(const codeplug_channel_t *next, bool valid)
         }
         // YSF: the same, C4FM as P25's (ysf_radio.c)
         if (rs.channel.mode == CODEPLUG_MODE_YSF) {
-            ysf_radio_start();
+            if (hotspot_active()) {
+                ysf_radio_hotspot_start();
+            } else {
+                ysf_radio_start();
+            }
             rs.ysf_running = true;
         }
         // D-STAR: the same, GMSK (dstar_radio.c)

@@ -48,6 +48,8 @@ SECTIONS
 		. = ALIGN(0x4) ;
 		*crt0.o(.text)
 		__stext = . ;
+		/* Only the DMR transmitter calls these, itself in the flash: not worth the RAM the rest of FreeRTOS has */
+		*/freertos/tasks.o(.text.vTaskPrioritySet .text.uxTaskPriorityGet)
 		*(EXCLUDE_FILE(*/startup/* */freertos/* */vocoder/ambe_enc* */p25/imbe/imbe_dec* */p25/imbe/imbe_parms* */p25/imbe/imbe_enc* */p25/imbe/imbe_ana.* */services/c2dec.o */services/c2enc.o) .text)
 		*(EXCLUDE_FILE(*/startup/* */freertos/* */vocoder/ambe_enc* */p25/imbe/imbe_dec* */p25/imbe/imbe_parms* */p25/imbe/imbe_enc* */p25/imbe/imbe_ana.* */services/c2dec.o */services/c2enc.o) .text*)
 		. = ALIGN(0x10) ;
