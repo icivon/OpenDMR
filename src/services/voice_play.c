@@ -182,6 +182,7 @@ static volatile bool beep_on;
 static int16_t beep[BEEP_BLOCKS][BLOCK];
 static volatile uint32_t beep_in, beep_out; // blocks put / taken
 static volatile TickType_t beep_last;       // a beep's last block into the FIFO
+static volatile bool beep_last_valid;       // no FIFO drain delay before the first beep
 
 static bool gated;     // the software transmitter sends: the prompt path closed (above)
 static bool path_on;   // the audio path on (path())
@@ -238,6 +239,11 @@ static void go(int next)
 static bool waited(uint32_t ms)
 {
     return (xTaskGetTickCount() - since) >= pdMS_TO_TICKS(ms);
+}
+
+static bool beep_fifo_pending(void)
+{
+    return beep_last_valid && ((xTaskGetTickCount() - beep_last) < pdMS_TO_TICKS(FIFO_MS));
 }
 
 static void count(volatile uint32_t *counter)
@@ -331,6 +337,7 @@ static void write_block(bool play)
     modem_beep_write(block);
     if (b) {
         beep_last = xTaskGetTickCount();
+        beep_last_valid = true;
     }
 }
 
@@ -355,7 +362,7 @@ static void feed_task(void *arg)
         }
         // the sources wanting the speaker: the voice (a call on, its queue to play out), a beep
         bool want_voice = enabled && (wanted || call_on || (voice_out && (pcm_in != pcm_out)));
-        bool want_beep = beep_on || (beep_in != beep_out);
+        bool want_beep = beep_on || (beep_in != beep_out) || beep_fifo_pending();
         switch (state) {
         case OFF:
             if (want_voice || want_beep) {
@@ -519,5 +526,5 @@ void voice_play_beep_end(void)
 
 bool voice_play_beep_busy(void)
 {
-    return beep_on || (beep_in != beep_out) || ((xTaskGetTickCount() - beep_last) < pdMS_TO_TICKS(FIFO_MS));
+    return beep_on || (beep_in != beep_out) || beep_fifo_pending();
 }

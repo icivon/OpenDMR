@@ -41,6 +41,7 @@
 #include <string.h>
 #include "FreeRTOS.h"
 #include "task.h"
+#include "board.h"
 #include "settings.h"
 #include "modem.h"
 #include "radio.h"
@@ -250,8 +251,15 @@ static volatile bool playing = false;
 static bool note(int32_t hz, int32_t hz2, uint32_t ms, int32_t *index, int32_t *index2, int shift)
 {
     int16_t x[MODEM_BEEP_BLOCK / 2];
+    uint32_t blocks = (ms + 1) / 2;
+#if defined(BOARD_DM36)
+    // Ease the first and last 4 ms of each note: changing frequency or cutting a tone at an arbitrary phase
+    // otherwise steps the DAC from a nonzero sample to silence (the 60 ms key beep can jump by ~500 counts).
+    const uint32_t fade_samples = 32; // 8 kHz * 4 ms
+    uint32_t samples = blocks * (MODEM_BEEP_BLOCK / 2);
+#endif
 
-    for (uint32_t n = 0; n < ((ms + 1) / 2); n++) {
+    for (uint32_t n = 0; n < blocks; n++) {
         if (stop || next) {
             return false;
         }
@@ -265,6 +273,16 @@ static bool note(int32_t hz, int32_t hz2, uint32_t ms, int32_t *index, int32_t *
                     *index2 -= 2048;
                 }
             }
+#if defined(BOARD_DM36)
+            if (hz != 0) {
+                uint32_t at = n * (MODEM_BEEP_BLOCK / 2) + (uint32_t)i;
+                uint32_t fade = at < fade_samples ? at : fade_samples;
+                uint32_t remaining = samples - at - 1;
+
+                if (fade > remaining) fade = remaining;
+                sample = (int16_t)(((int32_t)sample * (int32_t)fade) / (int32_t)fade_samples);
+            }
+#endif
             x[i] = sample;
             if (hz != 0) {
                 *index += (int32_t)(hz / 3.915f);
