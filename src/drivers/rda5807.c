@@ -151,13 +151,14 @@ static uint8_t i2c_read_byte(bool ack)
  * on this board, so fm_broadcast_start()'s chip-id check fails and the receiver is never powered up.
  *
  * Sequential access has no register-number byte: a write from 0x02 updates consecutive registers, a read always
- * starts at 0x0A (STATUS, RSSI, RDS A-D). Keep a shadow of the registers the service writes (0x02..0x05) and send
- * the whole block on each write, exactly as the stock firmware does.
+ * starts at 0x0A (STATUS, RSSI, RDS A-D). Write only through the requested register. Keep the preceding words
+ * in a shadow, without one-shot commands: a volume change must not start another tune.
  */
 #define SEQ_WRITE_FIRST 0x02
 #define SEQ_WRITE_LAST  0x05
 #define SEQ_READ_FIRST  0x0A
 #define SEQ_READ_LAST   0x0F
+#define SEQ_SOFT_RESET  0x0002
 
 /*
  * Register 0x04 (GPIO/audio options) is part of the sequential write block but the service never writes it, so its
@@ -177,20 +178,30 @@ bool rda5807_write(uint8_t reg, uint16_t value)
     if (reg < SEQ_WRITE_FIRST || reg > SEQ_WRITE_LAST) {
         return false;
     }
-    seq_regs[reg] = value;
 
     i2c_start();
     if (!i2c_write_byte(0x20)) { // sequential write: address 0x10
         i2c_stop();
         return false;
     }
-    for (uint8_t r = SEQ_WRITE_FIRST; r <= SEQ_WRITE_LAST; r++) {
-        if (!i2c_write_byte((uint8_t)(seq_regs[r] >> 8)) || !i2c_write_byte((uint8_t)seq_regs[r])) {
+    for (uint8_t r = SEQ_WRITE_FIRST; r <= reg; r++) {
+        uint16_t word = (r == reg) ? value : seq_regs[r];
+
+        if (!i2c_write_byte((uint8_t)(word >> 8)) || !i2c_write_byte((uint8_t)word)) {
             i2c_stop();
             return false;
         }
     }
     i2c_stop();
+    if (reg == SEQ_WRITE_FIRST && (value & SEQ_SOFT_RESET)) {
+        value &= ~SEQ_SOFT_RESET;
+        seq_regs[0x03] = 0;
+        seq_regs[0x04] = SEQ_REG_GPIO_VALUE;
+        delay_ms(1);
+    } else if (reg == 0x03) {
+        value &= ~0x0010; // TUNE
+    }
+    seq_regs[reg] = value;
     return true;
 }
 

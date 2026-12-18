@@ -1,170 +1,35 @@
-# DM-36 FM 广播收音机（87-108MHz）无声排查文档
+# DM-36 FM 广播收音机（87–108 MHz）无声排查
 
-> 更新：2026-12-05（含原厂固件反汇编提取结果）
-> 芯片：RDA5807A（RDA5807M）
-> 原厂固件：`E:\peng\C7000_DM36_NRFB_026_20261012.bin`（886436 字节，版本 NRFB.026）
-> 结论：芯片硬件确定正常（原厂固件 FM 全功能正常），**根因已锁定为 I2C 的 SDA 驱动方式 + I2C 地址**。
+> 更新：2026-12-18。对象是 RDA5807A 广播接收机，不是 FD6818B 的模拟对讲模式。
 
----
+## 现象和证据边界
 
-## 1. 问题概述
+同一台机器在原厂 NRFB.026 正常，在 OpenDMR 可进入广播界面但听不到电台。已确认旧软件会重复发送调谐命令。尚未在故障机上抓取 I2C 波形或试听，不能断言复位期间发生过 NACK，也不能仅凭界面可操作判断接收机已启动。
 
-DM-36 刷入 OpenDMR 固件后，FM 广播收音机完全无声：界面能打开、能调频率、能搜索，但收不到台、无任何声音；刷回原厂固件 FM 一切正常。
+## 硬件链路与原厂对照
 
----
+RDA5807A 音频输出 → 音频开关（FD6818/广播侧）→ 功放 → 扬声器。未改开关极性或对讲音频静音策略。
 
-## 2. 关键前提
-
-| 事实 | 结论 |
+| 项目 | 原厂与当前 DM-36 驱动 |
 |---|---|
-| 原厂固件 FM 全功能正常 | 芯片、供电、使能、SDIO/SCL 接线、天线**硬件都正确** |
-| OpenDMR 固件 FM 无声 | 问题**不是硬件**，是**本固件的 I2C 软件实现**与原厂不符 |
-| 界面能操作、无声音 | 芯片未被正确驱动（I2C 探测失败） |
+| SDIO/SDA | GPIO 25（0x19），写 1 主动驱动高，读数据及 ACK 时释放 |
+| SCLK | GPIO 26（0x1A） |
+| 使能 | GPIO 29（0x1D），低有效 |
+| I2C | 顺序地址 0x10，写 0x20、读 0x21；写从 0x02 开始，读从 0x0A 开始 |
 
----
+原厂反汇编 `dm36/docs/_stock_nrfb026.dis`（`--adjust-vma=0x03000000`）中，`0x305bcf2` 和 `0x305bd5a` 切换 SDA 方向，`0x305bc90` 选 SCLK，`0x305becc` 拉低使能，`0x305bce2` 和 `0x305bd6e` 分别给出写、读地址。这些引脚、地址和 SDA 驱动方式在本次修改前就已对齐。DM-32 仍用随机地址 0x11。
 
-## 3. 完整链路与短路点
+原厂调谐、音量的数据长度分别为 4、8 字节，不含地址。原厂初始化表开头为 `C001 001A 0400 86AF 4000 56C6`，完整 122 字节尚未核实，未直接移植。当前固件保留 87–108 MHz、100 kHz 步进及原有 RDS 配置。
 
-### 3.1 硬件链路
+## 已修正的软件行为
 
-```
-RDA5807A 芯片
- ├─ I2C：SDIO(pin25=0x19) / SCLK(pin26=0x1A)，软件位敲 GPIO
- ├─ 使能脚：pin29=0x1D，低有效
- └─ 音频输出 ──▶ 音频开关(FD6818/广播侧) ──▶ 功放 ──▶ 喇叭
-```
+- `src/drivers/rda5807.c`：此前每次都写 0x02–0x05，且 0x03 的 TUNE 位一直保存在缓存中。现在写到目标寄存器即停止；软复位只发 `20 00 02`，等待 1 ms。写成功才更新缓存，复位和 TUNE 不作为持久配置保存。例如调台写 0x2050 后，音量帧携带 0x2040，不再触发调台。
+- `src/services/fm_broadcast.c`：使能后等待 10 ms，读 STATUS 检查地址应答。顺序模式不能读取真正的 CHIPID，ACK 也不能排除 SDA 持续为低。检查复位、使能、音量和初次调谐的写入结果，失败时关闭接收机。界面每 300 ms 刷新时，同一音量档不重复写，失败的音量写入可在后续刷新重试。
+- `src/app/fm_radio.c`：启动失败时提示错误并退出，不进入播放轮询。
 
-### 3.2 软件启动流程与短路点
+## 验证步骤
 
-`src/services/fm_broadcast.c` `fm_broadcast_start()`：
-
-```c
-if (!chip_read(REG_CHIPID, &id) || ((id & 0xFF00) != 0x5800)) {
-    fm_receiver_enable(false);
-    return false;                 // ← 读不到 0x58xx 直接返回
-}
-```
-
-随后 `fm_broadcast_pause(false)` 里 `if (!is_on) return;`，功放永不开 → 完全无声。UI（`fm_radio.c`）只弹错误通知。
-
-**根因链条：I2C 读芯片 ID 失败 → 启动短路 → 功放不开 → 无声。**
-
----
-
-## 4. 原厂固件反汇编提取结果（决定性证据）
-
-反汇编：`dm36/docs/_stock_nrfb026.dis`（objdump，`--adjust-vma=0x03000000`）。提取脚本：`dm36/tools/debug/dm36_pinmux_scan.py`。
-
-### 4.1 FM 引脚：与 OpenDMR 现配置完全一致，无需改
-
-| 引脚 | 原厂 GPIO | OpenDMR | 结论 |
-|---|---|---|---|
-| SDIO/SDA | pin 25 (0x19) | 0x19 | ✓ 一致 |
-| SCLK/SCL | pin 26 (0x1A) | 0x1A | ✓ 一致 |
-| 使能 | pin 29 (0x1D)，低有效 | 0x1D | ✓ 一致 |
-
-证据（反汇编 VMA）：SDA 读前 `0x305bcf2` `bclri r2,25`（释放）、写后 `0x305bd5a` `bseti r2,25`（驱动）；SCLK `0x305bc90` `movi r6,26`；使能开机 `0x305becc` 置低。
-
-### 4.2 ★ 根因一：SDA 高电平的驱动方式不同
-
-| | 原厂固件 | OpenDMR `rda5807.c` |
-|---|---|---|
-| 写数据位=1 | **主动驱动高**（DDR=1，输出高） | `sda_high()` = `gpio_input()` **释放、靠上拉** |
-| 读数据/ACK | 释放（DDR=0，输入） | 释放（`gpio_input()`） |
-
-原厂写数据时 DDR bit25 保持 1（主动驱动高低），仅读字节时清 DDR bit25 变输入。
-
-OpenDMR 的 `sda_high()` 用 `gpio_input(PIN_SDIO)` 释放，**写数据的高位完全依赖外部上拉电阻**。DM-36 上 SDA 上拉若失效/未接，则写地址和数据的高位全被拉成 0 → 芯片收不到正确地址 → 无应答 → 读 ID 得到 0x0000。
-
-这解释了 [fm_broadcast.c L333](file:///e:/peng/OpenDMR/src/services/fm_broadcast.c#L333) 注释记录的"SDA 被拉低、写操作假 ACK"现象，也解释了"芯片硬件正常、原厂正常、OpenDMR 无声"。
-
-### 4.3 ★ 根因二：I2C 访问模式与器件地址不同
-
-| | 原厂固件 | OpenDMR `rda5807.c` |
-|---|---|---|
-| 访问模式 | **顺序访问**（寄存器从 0x02 起连续写） | 随机访问（先写寄存器号） |
-| 器件地址 | **0x10**（写 0x20 / 读 0x21） | 0x11（写 0x22 / 读 0x23） |
-
-证据：`0x305bce2` `movi r0,32`(0x20)、`0x305bd6e` `movi r0,33`(0x21)。
-
-### 4.4 RDA5807 寄存器初始化差异（非无声根因，仅记录）
-
-| 寄存器 | 原厂 | OpenDMR |
-|---|---|---|
-| CTRL(0x02) 上电 | 0xC001（无 RDS/无 NEW_METHOD） | 0xC00D（带 RDS） |
-| CTRL(0x02) 关机 | 0x8000 | 0x0000 |
-| CHANNEL(0x03) | 76–108MHz / 50kHz 步进 | 87–108MHz / 100kHz |
-| VOLUME(0x05) | 镜像 buf 低 4 位 | 0x8880 |
-
-频段/功能差异，不导致"无声"。
-
----
-
-## 5. 根因锁定
-
-**主因：SDA 高电平靠上拉释放（§4.2）。** DM-36 上 SDA 上拉失效时，OpenDMR 的位敲 I2C 写数据高位全部丢失，芯片无应答。
-
-**次因：I2C 器件地址用 0x11，原厂用 0x10（§4.3）。** 需一并验证/修正。
-
-两者都指向 `src/drivers/rda5807.c` 的 I2C 实现。
-
----
-
-## 6. 修复方案（按优先级）
-
-### 6.1 修复 SDA 驱动方式（主）
-
-`src/drivers/rda5807.c`：把"写数据位=1"与"读数据/ACK"两种"高"分开：
-
-```c
-static void sda_high(void)      // 写数据位=1：主动驱动高（不依赖上拉）
-{
-    gpio_output(PIN_SDIO, true);
-}
-static void sda_release(void)   // 读数据/ACK：释放为输入
-{
-    gpio_input(PIN_SDIO);
-}
-```
-
-改 `i2c_write_byte`：数据位=1 走 `sda_high()`，ACK 读取前用 `sda_release()`；
-改 `i2c_read_byte`：读数据前用 `sda_release()`；
-`i2c_start`/`i2c_stop` 的 SDA 高也改用主动驱动或保持释放需按原厂时序核对。
-
-### 6.2 修正 I2C 地址为 0x10（次）
-
-若 6.1 修复后仍无应答，把 `ADDRESS_RANDOM` 从 0x11 改为 0x10，并改为顺序访问模式（寄存器从 0x02 连续写，参考 §4.4 原厂序列）。注意顺序访问与随机访问的读寄存器字节逻辑不同。
-
-### 6.3 保留项（已确认无需改）
-
-- FM 三引脚（0x19/0x1A/0x1D）与使能极性：与 OpenDMR 一致，不改。
-- pinmux：原厂不写 IO_DIPLEX0 的 bit25/26/29，说明这三位复位默认即 GPIO，与 DM-32 继承值一致，不改。
-
----
-
-## 7. 排查步骤（回溯，供后续复核）
-
-1. **反汇编原厂固件**：`py dm36/tools/debug/dm36_pinmux_scan.py`（或 objdump 命令见 `docs/dm36-stock-firmware-analysis.md` §1.1），定位 FM I2C 例程（VMA 0x305bb78~0x305bf8c 一带）。
-2. **实机扫 pinmux**：`py tools/debug/dm36_pinmux_diff.py scan --bin <原厂.bin>`（扫描 IO_DIPLEX/GPIO DDR/IOMGR_REN 访问点）。
-3. **硬件复核**（若软件修复无效）：示波器量 SDA 释放后是否被上拉；万用表量芯片 VDD。
-
----
-
-## 8. 相关文件索引
-
-| 文件 | 作用 |
-|---|---|
-| `src/drivers/rda5807.c` | RDA5807 I2C 位敲驱动（**待修复**） |
-| `src/services/fm_broadcast.c` | FM 广播服务：启动/探测/调谐/RDS |
-| `src/app/fm_radio.c` | FM 收音机界面 |
-| `src/board/board_dm36.h` | DM-36 板级（FM_ENABLE 0x1D 等，**已确认正确**） |
-| `src/board/board_dm32.h` | DM-32 板级（FM 引脚/pinmux，被继承） |
-| `dm36/docs/_stock_nrfb026.dis` | 原厂固件反汇编（本次生成） |
-| `dm36/tools/debug/dm36_pinmux_scan.py` | 原厂 pinmux 提取脚本（本次生成） |
-| `tools/debug/dm36_pinmux_diff.py` | 实机/board 对照脚本 |
-
----
-
-## 9. 一句话总结
-
-FM 引脚和使能脚**硬件/软件都对**（0x19/0x1A/0x1D），问题在 `rda5807.c` 的 I2C 软件实现：**SDA 高电平用"释放靠上拉"而非原厂的"主动驱动高"**（主因），以及**器件地址用 0x11 而非原厂的 0x10**（次因）。修复 §6.1/§6.2 即可。
+1. 在有本机 C 编译器的环境运行 `python -m pytest tests/firmware/test_rda5807_seq.py -q`。测试通过模拟 GPIO 解码实际驱动帧，覆盖控制、调台、音量和模拟 NACK。模拟 NACK 只用于测试错误处理。
+2. 获授权后用 DM-36 测试固件，在已知强台、静噪关闭、音量中等条件下连续试听至少 30 秒。确认能听清节目且无周期性中断。
+3. 调至零音量再恢复，测试手动调频、上下搜台、静噪、来电暂停和结束后恢复；退出再进入并冷启动复测。
+4. 若启动报错，记录首个未应答的地址或字节。若无报错但仍无声，对照 STATUS 的 STC/READCHAN、RSSI 的 FM_TRUE、CTRL 的 DHIZ/DMUTE、音量低四位，再查音频开关和功放使能。不要把顺序模式返回的兼容值 0x5800 当作真实芯片 ID。

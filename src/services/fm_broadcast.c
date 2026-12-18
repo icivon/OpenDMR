@@ -299,18 +299,6 @@ static uint16_t ctrl(void)
     return CTRL_ON | (muted ? 0 : CTRL_DMUTE);
 }
 
-#if BOARD_VOLUME_POT
-static void update_mute(void)
-{
-    bool mute = requested_mute || volume_mute;
-
-    if (is_on && (mute != muted)) {
-        muted = mute;
-        chip_write(REG_CTRL, ctrl() | (seeking ? seek_bits : 0));
-    }
-}
-#endif
-
 void fm_broadcast_mute(bool mute)
 {
 #if BOARD_VOLUME_POT
@@ -318,8 +306,11 @@ void fm_broadcast_mute(bool mute)
     mute = requested_mute || volume_mute;
 #endif
     if (is_on && (mute != muted)) {
-        muted = mute;
-        chip_write(REG_CTRL, ctrl() | (seeking ? seek_bits : 0)); // a seek up goes on up
+        uint16_t control = CTRL_ON | (mute ? 0 : CTRL_DMUTE) | (seeking ? seek_bits : 0);
+
+        if (chip_write(REG_CTRL, control)) {
+            muted = mute;
+        }
     }
 }
 
@@ -332,48 +323,54 @@ void fm_broadcast_set_volume(uint8_t percent)
         level = 15;
     }
     volume_mute = (level == 0); // the chip's minimum setting is still audible; treat that quantized range as mute
-    volume_reg = VOLUME_BASE | level;
-    if (is_on) {
-        chip_write(REG_VOLUME, volume_reg);
-        update_mute();
+    uint16_t next = VOLUME_BASE | level;
+
+    if (!is_on || (next != volume_reg && chip_write(REG_VOLUME, next))) {
+        volume_reg = next;
+    }
+    if (is_on && (volume_mute || next == volume_reg)) {
+        fm_broadcast_mute(requested_mute);
     }
 }
 #endif
 
+static bool tune(uint16_t to);
+
 bool fm_broadcast_start(uint16_t start_frequency)
 {
-#if defined(BOARD_DM36)
-    uint16_t id;
-#endif
-
 #ifdef BOARD_PIN_FM_ENABLE
     fm_receiver_enable(true);
+#if defined(BOARD_DM36)
+    vTaskDelay(pdMS_TO_TICKS(10)); // let the receiver settle before the first bus access
+#endif
 #endif
 #if defined(BOARD_DM36)
-    // The bus held low answers every write with a false ACK (the DM-36's SDA, docs/dm36-porting.md 4.1.1): a write
-    // that "succeeds" proves nothing. The chip id is the only tell - 0x58xx for an RDA5807, 0 for nothing answering.
-    if (!chip_read(REG_CHIPID, &id) || ((id & 0xFF00) != 0x5800)) {
-#ifdef BOARD_PIN_FM_ENABLE
-        fm_receiver_enable(false);
-#endif
-        return false;
+    uint16_t status;
+
+    // Sequential reads start at STATUS. Only the address ACK is a presence check, not a CHIPID.
+    if (!chip_read(REG_STATUS, &status)) {
+        goto fail;
     }
 #endif
-    if (!chip_write(REG_CTRL, CTRL_SOFT_RESET)) {
-#ifdef BOARD_PIN_FM_ENABLE
-        fm_receiver_enable(false);
-#endif
-        return false;
-    }
     muted = true; // until the amplifier has started
-    chip_write(REG_CTRL, ctrl());
+    if (!chip_write(REG_CTRL, CTRL_SOFT_RESET) || !chip_write(REG_CTRL, ctrl())) {
+        goto fail;
+    }
     chip_wait_crystal();
-    chip_write(REG_VOLUME, FM_VOLUME_WORD);
-    is_on = true;
     seeking = false;
-    fm_broadcast_tune(start_frequency);
+    if (!chip_write(REG_VOLUME, FM_VOLUME_WORD) || !tune(start_frequency)) {
+        chip_write(REG_CTRL, 0);
+        goto fail;
+    }
+    is_on = true;
     fm_broadcast_pause(false);
     return true;
+
+fail:
+#ifdef BOARD_PIN_FM_ENABLE
+    fm_receiver_enable(false);
+#endif
+    return false;
 }
 
 // The amplifier on, then the sound; the sound off, then the amplifier (the caller sets the squelch's mute after)
@@ -411,7 +408,7 @@ bool fm_broadcast_is_on(void)
     return is_on;
 }
 
-void fm_broadcast_tune(uint16_t to)
+static bool tune(uint16_t to)
 {
     if (to < FM_BROADCAST_FREQ_MIN) {
         to = FM_BROADCAST_FREQ_MAX;
@@ -419,12 +416,22 @@ void fm_broadcast_tune(uint16_t to)
         to = FM_BROADCAST_FREQ_MIN;
     }
     if (seeking) {
-        chip_write(REG_CTRL, ctrl()); // stops the seek
+        if (!chip_write(REG_CTRL, ctrl())) {
+            return false;
+        }
         seeking = false;
+    }
+    if (!chip_write(REG_CHANNEL, ((to - FM_BROADCAST_FREQ_MIN) << CHANNEL_SHIFT) | CHANNEL_TUNE)) {
+        return false;
     }
     frequency = to;
     rds_clear();
-    chip_write(REG_CHANNEL, ((to - FM_BROADCAST_FREQ_MIN) << CHANNEL_SHIFT) | CHANNEL_TUNE);
+    return true;
+}
+
+void fm_broadcast_tune(uint16_t to)
+{
+    tune(to);
 }
 
 void fm_broadcast_seek(bool up)

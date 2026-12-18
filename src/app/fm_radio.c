@@ -237,14 +237,12 @@ static void enter(void *arg)
         fm_broadcast_pause(false); // back after a call
     } else if (!fm_broadcast_start(frequency)) {
 #if BOARD_DM36
-        // Nothing answers on the receiver's pins (docs/dm36-porting.md 4.1.1): the screen still opens, the interface
-        // to look at, the dial turning, but the notice says why no station will be heard.
         ui_notify(TEXT_FM_RADIO, TEXT_ERROR, UI_NOTICE_ERROR, 2500);
 #else
         sound_play(SOUND_ERROR); // no receiver
+#endif
         ui_pop();
         return;
-#endif
     }
     playing = true;
     save();
