@@ -43,6 +43,7 @@
 #include "custom_data.h"
 #include "dual_watch.h"
 #include "text.h"
+#include "extra_options.h"
 
 #define SETTLE_MS       30   // after a change, before the carrier is believed (SCAN_FREQ_CHANGE_SETTLING_INTERVAL)
 #define SHORT_PAUSE_MS  500  // a carrier: time for the tone or the audio (SCAN_SHORT_PAUSE_TIME)
@@ -73,8 +74,54 @@ uint32_t scan_dwell_ms(scan_kind_t kind)
     return (step < DIGITAL_STEP_MS) ? DIGITAL_STEP_MS : step;
 }
 
+#define THRESHOLD_STEP 2 // dB
+
+static int threshold = 1; // dBm, 0: none; 1: not read from our options yet
+
+int scan_threshold(void)
+{
+    if (threshold == 1) {
+        threshold = extra_options_scan_threshold();
+        if ((threshold != 0) && ((threshold < SCAN_THRESHOLD_LOW) || (threshold > SCAN_THRESHOLD_HIGH))) {
+            threshold = 0;
+        }
+    }
+    return threshold;
+}
+
+void scan_threshold_step(int direction)
+{
+    int now = scan_threshold();
+
+    if (now == 0) {
+        now = (direction > 0) ? SCAN_THRESHOLD_LOW : 0;
+    } else {
+        now += direction * THRESHOLD_STEP;
+        now = (now < SCAN_THRESHOLD_LOW) ? 0 : ((now > SCAN_THRESHOLD_HIGH) ? SCAN_THRESHOLD_HIGH : now);
+    }
+    threshold = now;
+}
+
+// The signal where the scan is now, dBm: DMR / P25 the peak of the step (read every few ms), else the last reading
+static int signal_dbm(void)
+{
+    uint16_t samples;
+    uint8_t peak = radio_scan_peak(&samples);
+    uint8_t signal = (samples > 0) ? peak : radio_signal_raw();
+
+    return (int)signal - ((radio_band_of(radio_rx_frequency()) == 2) ? 167 : 177); // radio.h radio_signal()
+}
+
+static bool strong_enough(void)
+{
+    return (scan_threshold() == 0) || (signal_dbm() >= scan_threshold());
+}
+
 static bool found(const scan_t *scan, scan_kind_t kind, uint32_t now)
 {
+    if (!strong_enough()) {
+        return false;
+    }
     switch (kind) {
         case SCAN_DMR:
             return dmr_has_sync();
@@ -150,6 +197,9 @@ void scan_stop(scan_t *scan)
         radio_set_scanning(false);
         scan->active = false;
         dual_watch_scan_ended(); // a dual watch paused by it: back
+    }
+    if (threshold != 1) {
+        extra_options_set_scan_threshold(threshold); // written only when it changed
     }
     scan->active = false;
     scan->star_held = false;
@@ -260,6 +310,14 @@ scan_key_t scan_key(scan_t *scan, const ui_event_t *ev)
     }
     if ((ev->key == UI_KEY_SK1) || (ev->key == UI_KEY_SK2)) {
         return SCAN_KEY_NONE;
+    }
+    // LEFT / RIGHT on the scan's page: the threshold (all their events: not a key that stops the scan)
+    if ((scan->active || scan->stopped) && ((ev->key == UI_KEY_LEFT) || (ev->key == UI_KEY_RIGHT)) &&
+        (ev->modifiers == 0)) {
+        if ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) {
+            scan_threshold_step((ev->key == UI_KEY_RIGHT) ? 1 : -1);
+        }
+        return SCAN_KEY_USED;
     }
     if (!scan->active) {
         if (scan->stopped && (ev->type == UI_EVENT_KEY_PRESS)) {

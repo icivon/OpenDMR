@@ -375,8 +375,8 @@ void qso_panel_draw_p25(const p25_call_t *call, const char *channel_name, const 
 // status_item on the status bar (or NULL), to_right right of the destination (or NULL), position on the header's
 // right (or NULL: the caller's position when the call carries one)
 static void draw_callsign_call(const char *mode, const char *src, const char *to, const char *status_item,
-                               const char *to_right, const char *position, const char *channel_name,
-                               const char *power)
+                               const char *to_right, const char *country, const char *position,
+                               const char *channel_name, const char *power)
 {
     const font_t *call_font; // callsign_font()
     bars_status_t status = {.state = BARS_RECEIVING};
@@ -396,8 +396,26 @@ static void draw_callsign_call(const char *mode, const char *src, const char *to
     draw_text(IN_X, CALLSIGN_Y + (font_roboto44_bold.ascent - call_font->ascent), callsign, call_font, FONT_ALIGN_LEFT,
               src[0] ? THEME_COLOUR_TEXT : THEME_COLOUR_TEXT_LABEL);
 
-    // The caller's position under the callsign, centred as on the DMR card (not a new line in the header)
-    if (position && position[0]) {
+    // Under the callsign: its country (from the callsign, #571) on the left, the caller's position on the right
+    // as on the DMR card's country line; the position alone centred (not a new line in the header)
+    if (country && country[0]) {
+        const int32_t in_width = FB_WIDTH - WIDGET_SAFE - 8 - IN_X;
+        int32_t country_width = in_width;
+
+        if (position && position[0]) {
+            int32_t right = IN_X + in_width - font_text_width(&font_roboto20, position);
+
+            draw_text(right, CARD_Y + 44, position, &font_roboto20, FONT_ALIGN_LEFT, THEME_COLOUR_TEXT_SECOND);
+            right -= ICONS_WIDTH + 4;
+            icons_draw(right, CARD_Y + 44 + ((font_roboto20.line_height - ICONS_SIZE) / 2), ICONS_LOCATION,
+                       THEME_COLOUR_RX);
+            country_width = right - 10 - IN_X;
+        }
+        if (country_width > 0) {
+            draw_text_fitted(IN_X, CARD_Y + 44, country, &font_roboto20, country_width,
+                             DETAIL_COLOURS[DETAIL_COUNTRY]);
+        }
+    } else if (position && position[0]) {
         draw_text(FB_WIDTH / 2, CARD_Y + 44, position, &font_roboto20, FONT_ALIGN_CENTER, THEME_COLOUR_TEXT_SECOND);
     }
 
@@ -414,7 +432,8 @@ void qso_panel_draw_m17(const m17_call_t *call, const char *channel_name, const 
 {
     const char *to = (strcmp(call->dst, "ALL") == 0) ? text(TEXT_ALL_CALL) : call->dst;
 
-    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, NULL, channel_name, power);
+    draw_callsign_call("M17", call->src, to, call->muted ? "DATA" : NULL, NULL, dmr_country_of_callsign(call->src),
+                       NULL, channel_name, power);
 }
 
 void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const char *power)
@@ -430,7 +449,8 @@ void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const 
         position = location;
     }
     snprintf(dgid, sizeof(dgid), "DG-ID %u", (unsigned)call->dgid);
-    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, position, channel_name, power);
+    draw_callsign_call("YSF", call->src, to, call->muted ? "VW" : NULL, dgid, dmr_country_of_callsign(call->src),
+                       position, channel_name, power);
 }
 
 void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, const char *power)
@@ -444,7 +464,8 @@ void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, co
     } else {
         snprintf(src, sizeof(src), "%s", call->my1);
     }
-    draw_callsign_call("D-STAR", src, to, NULL, rpt, NULL, call->msg[0] ? call->msg : channel_name, power);
+    draw_callsign_call("D-STAR", src, to, NULL, rpt, dmr_country_of_callsign(call->my1), NULL,
+                       call->msg[0] ? call->msg : channel_name, power);
 }
 
 void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, const char *power)
@@ -454,4 +475,75 @@ void qso_panel_draw_nxdn(const nxdn_call_t *call, const char *channel_name, cons
 
     snprintf(ran_text, sizeof(ran_text), "RAN %u", (unsigned)call->ran);
     draw(&shown, "NXDN", NULL, NULL, channel_name, power, ran_text, dmr_ids_lookup_for(CODEPLUG_MODE_NXDN));
+}
+
+// A DMR-ID caller (DMR, P25, NXDN): the callsign (the ID when not known) and the rest ("ID name ...")
+static void id_summary(uint32_t id, qso_summary_t *out)
+{
+    char caller[LAST_HEARD_TEXT_SIZE];
+    char rest[LAST_HEARD_TEXT_SIZE];
+
+    caller_text(id, caller, sizeof(caller));
+    if (caller[0]) {
+        split_callsign(caller, out->title, sizeof(out->title), rest, sizeof(rest));
+        snprintf(out->text, sizeof(out->text), "%lu %s", (unsigned long)id, rest);
+    } else {
+        snprintf(out->title, sizeof(out->title), "%lu", (unsigned long)id);
+    }
+}
+
+// "TG 46001" or "PC 4600123" (last_heard.h: a private call's flag in the top byte)
+static int talk_group(uint32_t tg_or_pc, char *out, size_t size)
+{
+    bool private_call = ((tg_or_pc >> 24) == LAST_HEARD_PC_FLAG);
+
+    return snprintf(out, size, "%s %lu", private_call ? "PC" : "TG", (unsigned long)(tg_or_pc & 0xFFFFFF));
+}
+
+bool qso_panel_summary(uint8_t mode, uint8_t colour_code, qso_summary_t *out)
+{
+    dmr_call_t dmr;
+    p25_call_t p25;
+    nxdn_call_t nxdn;
+    m17_call_t m17;
+    ysf_call_t ysf;
+    dstar_call_t dstar;
+    int n;
+
+    memset(out, 0, sizeof(*out));
+    if ((mode == CODEPLUG_MODE_DMR) && frame_dmr_call(&dmr)) {
+        id_summary(dmr.source, out);
+        n = talk_group(dmr.tg_or_pc, out->line, sizeof(out->line));
+        snprintf(out->line + n, sizeof(out->line) - (size_t)n, "   TS%u   CC%u", dmr.timeslot + 1U, colour_code);
+        return true;
+    }
+    if ((mode == CODEPLUG_MODE_P25) && frame_p25_call(&p25) && p25.src_known) {
+        id_summary(p25.src, out);
+        n = talk_group(p25_call_tg_or_pc(&p25), out->line, sizeof(out->line));
+        snprintf(out->line + n, sizeof(out->line) - (size_t)n, "   NAC %03X", p25.nac);
+        return true;
+    }
+    if ((mode == CODEPLUG_MODE_NXDN) && frame_nxdn_call(&nxdn) && (nxdn.src != 0)) {
+        id_summary(nxdn.src, out);
+        n = talk_group(nxdn_call_tg_or_pc(&nxdn), out->line, sizeof(out->line));
+        snprintf(out->line + n, sizeof(out->line) - (size_t)n, "   RAN %u", nxdn.ran);
+        return true;
+    }
+    if ((mode == CODEPLUG_MODE_M17) && frame_m17_call(&m17) && m17.src[0]) {
+        snprintf(out->title, sizeof(out->title), "%s", m17.src);
+        snprintf(out->line, sizeof(out->line), "> %s", m17.dst[0] ? m17.dst : "ALL");
+        return true;
+    }
+    if ((mode == CODEPLUG_MODE_YSF) && frame_ysf_call(&ysf) && ysf.src[0]) {
+        snprintf(out->title, sizeof(out->title), "%s", ysf.src);
+        snprintf(out->line, sizeof(out->line), "> %s   DG-ID %u", ysf.dst, ysf.dgid);
+        return true;
+    }
+    if ((mode == CODEPLUG_MODE_DSTAR) && frame_dstar_call(&dstar) && dstar.header) {
+        snprintf(out->title, sizeof(out->title), "%s", dstar.my1);
+        snprintf(out->text, sizeof(out->text), "%s", dstar.my2);
+        snprintf(out->line, sizeof(out->line), "UR %s   %s", dstar.ur, dstar.rpt1);
+        return true;
+    }
+    return false;
 }

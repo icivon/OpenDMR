@@ -235,11 +235,16 @@ static bool dmr(void)
     return (tx.channel.mode == CODEPLUG_MODE_DMR);
 }
 
-// The first event after the push: the screen is on the display, now transmit (DMR: after the start beep)
+// The first event after the push: the screen is on the display, now transmit (DMR direct mode: after the start beep;
+// repeater mode: the beep once the repeater answers, before the voice, as the stock firmware's TX permit tone: #579)
 static void start(void)
 {
-    if ((tx.state == TX_STARTING) && dmr() && (settings.beep_options & BEEP_DMR_TX_START) &&
-        (settings.audio_prompt_mode != SOUND_PROMPT_SILENT)) {
+    bool beep = (tx.state == TX_STARTING) && dmr() && (settings.beep_options & BEEP_DMR_TX_START) &&
+                (settings.audio_prompt_mode != SOUND_PROMPT_SILENT);
+    bool repeater = dmr() && dmr_repeater_mode();
+
+    dmr_repeater_answer_beep(beep && repeater);
+    if (beep && !repeater) {
         sound_play(SOUND_DMR_TX_START);
         tx.state = TX_BEEPING;
         ui_timer_start(BEEP_POLL_MS);

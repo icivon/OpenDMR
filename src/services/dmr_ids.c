@@ -468,8 +468,82 @@ bool dmr_ids_country(uint32_t id, char *country, size_t size)
     if (number >= DMR_COUNTRIES) {
         return false;
     }
-    snprintf(country, size, "%s", DMR_COUNTRY_NAMES[number]);
+    snprintf(country, size, "%s", dmr_country_name(number));
     return true;
+}
+
+const char *dmr_country_name(uint8_t number)
+{
+    const char *name = DMR_COUNTRY_NAMES;
+
+    if (number >= DMR_COUNTRIES) {
+        return "";
+    }
+    while (number-- > 0) {
+        name += strlen(name) + 1;
+    }
+    return name;
+}
+
+// A callsign's character in the keys of DMR_CALLSIGN_RUNS: '0' - '9' 0 - 9, 'A' - 'Z' 10 - 35; -1 none
+static int call_character(char c)
+{
+    if ((c >= '0') && (c <= '9')) {
+        return c - '0';
+    }
+    if ((c >= 'a') && (c <= 'z')) {
+        c = (char)(c - 'a' + 'A');
+    }
+    return ((c >= 'A') && (c <= 'Z')) ? (10 + (c - 'A')) : -1;
+}
+
+const char *dmr_country_of_callsign(const char *callsign)
+{
+    uint32_t key = 0;
+    uint32_t start = 0;
+    uint8_t country = 0xFF;
+    int length = 0;
+    bool digit = false;
+    bool letter = false;
+
+    // The callsign to a '/', '-' or space ("G4ABC/P", "W5GGW-1"; "EA8/G4ABC": where it operates): letters and digits,
+    // both, 3 - 8 of them, a letter last (the suffix) but before a '/': not a name typed as the callsign ("GD77", the
+    // radio name YSF sends)
+    for (; callsign[length] && (callsign[length] != '/') && (callsign[length] != '-') && (callsign[length] != ' ');
+         length++) {
+        int c = call_character(callsign[length]);
+
+        if (c < 0) {
+            return "";
+        }
+        digit = digit || (c < 10);
+        letter = letter || (c >= 10);
+        if (length < 3) {
+            key = (key * 36) + (uint32_t)c;
+        }
+    }
+    if ((length < 3) || (length > 8) || !digit || !letter ||
+        ((call_character(callsign[length - 1]) < 10) && (callsign[length] != '/'))) {
+        return "";
+    }
+    // The run it is in: the starts add up (7 bits a byte, the low ones first)
+    for (size_t at = 0; at < DMR_CALLSIGN_RUNS_SIZE;) {
+        uint32_t delta = 0;
+        unsigned shift = 0;
+        uint8_t byte;
+
+        do {
+            byte = DMR_CALLSIGN_RUNS[at++];
+            delta |= (uint32_t)(byte & 0x7F) << shift;
+            shift += 7;
+        } while (byte & 0x80);
+        start += delta;
+        if (start > key) {
+            break;
+        }
+        country = DMR_CALLSIGN_RUNS[at++];
+    }
+    return dmr_country_name(country);
 }
 
 static uint32_t to_bcd(uint32_t value)

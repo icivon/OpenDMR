@@ -113,6 +113,14 @@ scan_key_t scan_key(scan_t *scan, const ui_event_t *ev);
 // The knob, as UP / DOWN: SCAN_KEY_USED (on that way now), SCAN_KEY_AGAIN, or SCAN_KEY_NONE (not scanning: the screen's)
 scan_key_t scan_rotary(scan_t *scan, int steps);
 
+// The signal threshold (dBm; 0: none): a signal weaker than it doesn't stop the scan. LEFT / RIGHT change it while the
+// scan's page shows (scan_key()), in THRESHOLD_STEP dB from SCAN_THRESHOLD_LOW (LEFT under it: none) to
+// SCAN_THRESHOLD_HIGH; kept in our options when the scan ends
+#define SCAN_THRESHOLD_LOW  (-130)
+#define SCAN_THRESHOLD_HIGH (-50)
+int scan_threshold(void);
+void scan_threshold_step(int direction); // +1 / -1 (the scan page's menu too); kept when the scan ends
+
 // The scan card (widgets.h scan_card_draw()) instead of the TX frequency: while scanning and stopped on a signal
 bool scan_card_shown(const scan_t *scan);
 // Its state, its title in title (e.g. "Paused 4 s"); the screen adds the right text

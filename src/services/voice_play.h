@@ -76,5 +76,6 @@ void voice_play_beep_begin(void);
 bool voice_play_beep_ready(void);
 bool voice_play_beep_put(const int16_t x[16]);
 void voice_play_beep_end(void);
+bool voice_play_beep_busy(void); // a beep on, or not yet out of the FIFO
 
 #endif

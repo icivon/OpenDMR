@@ -101,7 +101,7 @@ static const ui_number_t capture_timeout = {
     .unit = "s",
 };
 
-static const ui_number_t scan_delay = {
+const ui_number_t options_scan_delay = {
     .value = &settings.scan_delay,
     .min = SCAN_DELAY_MIN,
     .max = SCAN_DELAY_MAX,
@@ -129,7 +129,7 @@ static const ui_custom_t scan_dwell = {
 
 static const text_id_t scan_modes[SCAN_MODES] = {TEXT_HOLD, TEXT_PAUSE, TEXT_STOP};
 
-static const ui_choice_t scan_mode = {
+const ui_choice_t options_scan_mode = {
     .value = &settings.scan_mode_pause,
     .options = scan_modes,
     .count = SCAN_MODES,
@@ -354,9 +354,9 @@ static const ui_custom_t p25_hang = {
 static const ui_item_t radio_options_items[] = {
     {TEXT_BAND_LIMITS, ICONS_COUNT, UI_ITEM_CUSTOM, &band_limits, NULL},
     {TEXT_DMR_FILTER_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &capture_timeout, NULL},
-    {TEXT_SCAN_DELAY, ICONS_COUNT, UI_ITEM_NUMBER, &scan_delay, NULL},
+    {TEXT_SCAN_DELAY, ICONS_COUNT, UI_ITEM_NUMBER, &options_scan_delay, NULL},
     {TEXT_SCAN_DWELL_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_dwell, NULL},
-    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &scan_mode, NULL},
+    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &options_scan_mode, NULL},
     {TEXT_SCAN_ON_BOOT, ICONS_COUNT, UI_ITEM_BIT, &scan_on_boot, NULL},
     {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen, NULL},
     {TEXT_SQUELCH_VHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_vhf, NULL},

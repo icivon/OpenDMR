@@ -44,6 +44,15 @@
  * The beeps wrote into the FIFO themselves before and switched the path on and off on their own: while a DMR, NXDN or
  * M17 call played, a key beep broke the voice up and switched the path off at its end, the rest of the call silent
  * (#107, 2026-11-21).
+ *
+ * The prompt path reaches the modulation: while the software transmitter sends (p25_phy_tx_active(): DMR, P25, NXDN,
+ * YSF, M17, D-STAR) the speaker's samples ride on its 4FSK. Measured 2026-12-16 through a hotspot, a 1.2 s melody in a
+ * 5 s DMR transmission: BER 0.4 % without, 2.4 - 2.9 % with it, 0.3 - 0.5 % at 1/32 of its level; the 50 ms start beep
+ * over the first bursts: the voice header lost (late entry). The CPU-fed speaker buffer (AUDIO_CONTROL bit 5) is worse:
+ * the hotspot lost the call (BER 5 - 11 %). So while it sends the path is closed (gated): the prompt path off, nothing
+ * into the FIFO, a beep's blocks dropped at their pace (not played late), the voice's too. A beep wanted with a
+ * transmission plays before it (the DMR start beep: tx_screen.c, dmr_soft.c), sound_is_playing() until it is out of
+ * the FIFO (voice_play_beep_busy()). FM transmits through the chip's own modulator: not gated.
  */
 
 #include <string.h>
@@ -53,6 +62,7 @@
 #include "board.h"
 #include "leds.h"
 #include "modem.h"
+#include "p25_phy.h"
 #include "p25_radio.h"
 #include "radio.h"
 #include "radio_hooks.h"
@@ -64,6 +74,7 @@
                                          // with 0 - 75 ms); DM-36 120 ms (the board map)
 #define AMP_STOP_MS    BOARD_AMP_STOP_MS // the amplifier off, before the audio path switches back
 #define BLOCK          (MODEM_BEEP_BLOCK / 2) // samples a block
+#define FIFO_MS        10 // a block written plays out of the FIFO within this (it holds 8 ms)
 
 enum { OFF, PATH, AMP, PLAY, STOP }; // the task's states
 
@@ -170,20 +181,35 @@ static bool first_block;                  // the delay log (p25_radio.c): the fi
 static volatile bool beep_on;
 static int16_t beep[BEEP_BLOCKS][BLOCK];
 static volatile uint32_t beep_in, beep_out; // blocks put / taken
+static volatile TickType_t beep_last;       // a beep's last block into the FIFO
+
+static bool gated;     // the software transmitter sends: the prompt path closed (above)
+static bool path_on;   // the audio path on (path())
+static bool prompt_on; // the prompt path (AUDIO_CONTROL bit 7) on
 
 static volatile uint32_t loops; // the task's rounds (voice_play_stop() waits for them)
 static volatile int state;      // OFF ... STOP
 static TickType_t since;
 static bool voice_amp, beep_amp;
 
+// the prompt path: on with the audio path, unless gated
+static void prompt(bool on)
+{
+    if (on != prompt_on) {
+        prompt_on = on;
+        modem_beep(on);
+    }
+}
+
 // the audio switch and the prompt path
 static void path(bool on)
 {
+    path_on = on;
     if (on) {
         radio_beep_path(true);
-        modem_beep(true);
+        prompt(!gated);
     } else {
-        modem_beep(false);
+        prompt(false);
         radio_beep_path(false);
     }
 }
@@ -259,9 +285,20 @@ static bool voice_block(int16_t *x)
     return true;
 }
 
-// a block into the FIFO if it has room: silence, or (playing) the voice plus the beep
+// a block into the FIFO if it has room: silence, or (playing) the voice plus the beep. Gated: none, the voice's and
+// the beep's blocks dropped, one a tick as they would play
 static void write_block(bool play)
 {
+    if (gated) {
+        int16_t x[BLOCK];
+        if (play) {
+            (void)voice_block(x);
+            if (beep_in != beep_out) {
+                beep_out++;
+            }
+        }
+        return;
+    }
     if (modem_beep_fifo_full()) {
         return;
     }
@@ -292,6 +329,9 @@ static void write_block(bool play)
         beep_out++;
     }
     modem_beep_write(block);
+    if (b) {
+        beep_last = xTaskGetTickCount();
+    }
 }
 
 static void feed_task(void *arg)
@@ -300,6 +340,11 @@ static void feed_task(void *arg)
     for (;;) {
         vTaskDelay(1);
         loops++;
+        bool g = p25_phy_tx_active();
+        if (g != gated) {
+            gated = g;
+            prompt(path_on && !g);
+        }
         if (enabled && !wanted && have_first && ((pcm_in - pcm_out) >= cfg.start) &&
             ((xTaskGetTickCount() - first_at) >= pdMS_TO_TICKS(cfg.start_ms))) {
             p25_ev_log(50, (uint16_t)(pcm_in - pcm_out)); // the delay log (p25_radio.c): enough queued
@@ -470,4 +515,9 @@ bool voice_play_beep_put(const int16_t x[16])
 void voice_play_beep_end(void)
 {
     beep_on = false;
+}
+
+bool voice_play_beep_busy(void)
+{
+    return beep_on || (beep_in != beep_out) || ((xTaskGetTickCount() - beep_last) < pdMS_TO_TICKS(FIFO_MS));
 }

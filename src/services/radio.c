@@ -318,14 +318,21 @@ static void radio_task(void *arg)
     (void)arg;
 
     for (;;) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(scan_sampling() ? SCAN_SAMPLE_MS : SAMPLE_MS));
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(radio_sweep_wait_ms(scan_sampling() ? SCAN_SAMPLE_MS : SAMPLE_MS)));
 
         // 1. a new channel
-        if (rs.has_new_channel) {
+        bool applied = rs.has_new_channel;
+
+        if (applied) {
             rs.p25_follow_pending = false;
             rfsm_event(&fsm, RFSM_CHANNEL, 0);
         } else if (rs.p25_follow_pending) {
             p25_follow_apply();
+        }
+
+        // The spectrum: a point at every wake, the machine waiting (radio_sweep.c)
+        if (radio_sweep_work(applied)) {
+            continue;
         }
 
         // 2. scanning a digital channel: a reading at every wake, the rest only once SAMPLE_MS has gone by
@@ -503,11 +510,6 @@ bool radio_get_channel(codeplug_channel_t *out)
     }
     taskEXIT_CRITICAL();
     return valid;
-}
-
-bool radio_channel_is_dmr(void)
-{
-    return rs.has_requested && (rs.requested.mode == CODEPLUG_MODE_DMR);
 }
 
 bool radio_p25_follow_allowed(void)

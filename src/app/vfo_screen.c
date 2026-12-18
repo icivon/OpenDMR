@@ -93,9 +93,12 @@
 #include "number_entry.h"
 #include "fm_radio.h"
 #include "scan.h"
+#include "scan_view.h"
 #include "dual_watch.h"
 #include "contacts.h"
 #include "aprs.h"
+#include "options.h"
+#include "extra_options.h"
 
 #define FREQ_DIGITS     8 // xxx.xxxxx MHz: the frequency in 10 Hz
 #define FREQ_DOT_AFTER  3
@@ -142,7 +145,8 @@ static const uint32_t band_edges[][2] = {
 #if defined(BOARD_DM36)
     {DM36_SHORTWAVE_RX_MIN, DM36_SHORTWAVE_RX_MAX},
 #endif
-    {10800000, 13699750}, {13700000, 18000000}, {20000000, 27997500}, {28000000, 52000000}};
+    {1600000, 13699750},  {13700000, 18000000}, {18000250, 19999750},
+    {20000000, 27997500}, {28000000, 52000000}, {52000250, 62800000}};
 
 static codeplug_channel_t vfos[2];  // 2 x 64 bytes
 static codeplug_channel_t radio_ch; // the channel for the radio: the VFO with its TG (tx_target_apply())
@@ -154,6 +158,15 @@ static bool dirty[2]; // a VFO changed here, for the power off
 static bool editing_tx = false; // the TX frequency was stepped last: shown large, digits enter it
 
 static scan_t scan = {.swallow_key = UI_KEY_COUNT};
+static scan_view_t scan_page; // what the scan page shows (scan_view.h)
+static bool sweeping;             // the scan's radio sweep runs (scan_sweep()); else it checks a signal it found
+static codeplug_channel_t sweep_ch; // the VFO as the sweep receives: FM, receive only, no tones, narrow
+static bool scan_stops;    // a signal stops the scan (EXTRA_OPTION_SCAN_STOPS); false: it sweeps on, the cursor picks one
+static int16_t scan_cursor; // the cursor's bin while it sweeps on (the knob moves it)
+static bool menu_down;      // MENU pressed while scanning: its release opens the scan page's menu, held: the cursor
+static int8_t scan_resume;  // the scan page's menu open: the scan's direction, to scan again when back (0: none)
+static bool sweep_paused;   // UP / DOWN while it sweeps: the sweep held (the bars and waterfall kept), again: on
+static uint32_t sweep_at;   // the sweep's frequency for this frame (draw() runs per strip: taken at the top one)
 static digit_entry_t entry = {
     .max = FREQ_DIGITS, .dot_after = FREQ_DOT_AFTER, .zero_fill = true, .ok_on_release = true};
 static uint8_t held = 0; // UI_MODIFIER_x of the last key or rotary event
@@ -258,6 +271,14 @@ static const codeplug_channel_t *radio_channel(void)
 {
     compute_radio_channel();
     lockouts_home_channel(&radio_ch);
+    if (scan.active && sweeping) {
+        memcpy(&sweep_ch, &radio_ch, sizeof(sweep_ch));
+        sweep_ch.mode = CODEPLUG_MODE_FM;
+        sweep_ch.flag4 = (uint8_t)((sweep_ch.flag4 | CODEPLUG_FLAG4_RX_ONLY) & ~FLAG4_BANDWIDTH_25K);
+        sweep_ch.rx_tone = CODEPLUG_CSS_NONE;
+        sweep_ch.tx_tone = CODEPLUG_CSS_NONE;
+        return &sweep_ch;
+    }
     return &radio_ch;
 }
 
@@ -439,15 +460,9 @@ static bool handle_entry(const ui_event_t *ev)
     uint8_t sides = (UI_MODIFIER_SK1 | UI_MODIFIER_SK2);
 
     if (!digit_entry_active(&entry)) {
-#if defined(BOARD_DM36)
-        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit < 0) || (held & sides)) { // DM-36: shortwave, 0 first accepted
+        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit < 0) || (held & sides)) { // 0 first: under 100 MHz
             return false;
         }
-#else
-        if ((ev->type != UI_EVENT_KEY_PRESS) || (digit <= 0) || (held & sides)) { // nothing under 100 MHz
-            return false;
-        }
-#endif
     } else if ((digit >= 0) && (held & sides)) {
         return true;
     } else if ((ev->type == UI_EVENT_KEY_RELEASE) &&
@@ -509,27 +524,54 @@ static bool scan_skipped(uint32_t frequency)
     return scan_skipped_has(&scan_skipped_frequencies, frequency) || scan_skip_has(frequency);
 }
 
-// One VFO step on in the scan direction, round within the limits (skipped frequencies left out); 0: none left
-static uint32_t scan_next(void)
+#define SCAN_CURSOR_PEAK_DB 8 // a bin this much over the noise: the cursor on its strongest point
+#define SWEEP_SETTLE_MS 10 // a point's wait: 5 ms smeared signals into the next points, 10 read as 20 did
+
+/* The scan's sweep: the radio steps over the range itself (radio_sweep_start(), 10 ms a point, on an FM copy of the
+   VFO: sweep_ch) and stops at a point over the noise (and the threshold). The VFO then goes there, on its own mode,
+   and the scan checks it as a step (scan_tick(): a carrier, a sync, the pause); nothing there: the sweep goes on from
+   the next point. A full channel change at each step only where there may be a signal. */
+static void sweep_from(uint32_t frequency, int ahead)
 {
-    codeplug_channel_t *v = vfo();
-    uint32_t step = vfo_screen_step_of(v);
     uint32_t low;
     uint32_t high;
-    uint32_t f = v->rx_freq;
+    uint32_t step = vfo_screen_step_of(vfo());
+    radio_sweep_t sweep = {0};
+    int32_t index;
 
     scan_range(&low, &high);
-    for (int i = 0; i <= SCAN_SKIPPED_MAX; i++) {
-        if (scan.direction > 0) {
-            f = ((f + step) > high) ? low : (f + step);
-        } else {
-            f = ((f < (low + step)) || ((f - step) < low)) ? high : (f - step);
-        }
-        if (!scan_skipped(f)) {
-            return f;
-        }
+    sweep.first = low;
+    sweep.step = step;
+    sweep.count = ((high - low) / step) + 1;
+    sweep.bins = SCAN_VIEW_BINS;
+    sweep.settle_ms = SWEEP_SETTLE_MS;
+    sweep.direction = scan.direction;
+    sweep.trigger = scan_stops;
+    sweep.threshold_dbm = (int16_t)scan_threshold();
+    index = (frequency >= low) ? (int32_t)((frequency - low) / step) : 0;
+    index += ahead * scan.direction;
+    index = (index < 0) ? (int32_t)(sweep.count - 1) : ((index >= (int32_t)sweep.count) ? 0 : index);
+    sweeping = radio_sweep_start(&sweep, (uint32_t)index);
+    sweep_paused = false;
+}
+
+// The scan ended (a key, the PTT, the screen left): the sweep too. Stopping on signals the VFO stays where the scan
+// was, as a scan of steps leaves it (not for the scan page's menu: the scan goes on from there); sweeping on it never
+// left the VFO's frequency
+static void sweep_end(void)
+{
+    uint32_t at = radio_sweep_position();
+
+    if (!sweeping) {
+        return;
     }
-    return 0;
+    sweeping = false;
+    sweep_paused = false;
+    radio_sweep_stop();
+    if (scan_stops && (scan_resume == 0) && (at != 0) && codeplug_frequency_is_valid(at)) {
+        vfo()->rx_freq = at;
+        changed();
+    }
 }
 
 static void scan_begin(int direction)
@@ -549,7 +591,56 @@ static void scan_begin(int direction)
         v->rx_freq = (direction > 0) ? low : high; // into the range
         changed();
     }
+    scan_stops = extra_option(EXTRA_OPTION_SCAN_STOPS);
     scan_start(&scan, scan_dwell(), direction);
+    scan_view_start(&scan_page, false, low, high);
+    scan_page.near = 2U * vfo_screen_step_of(v); // a signal's points beside it: one recent signal
+    sweep_from(v->rx_freq, 0);
+    scan_cursor = (int16_t)scan_view_bin(&scan_page, v->rx_freq);
+    scan_cursor = (scan_cursor < 0) ? 0 : scan_cursor;
+    menu_down = false;
+}
+
+// The cursor's frequency: its bin's middle, on the VFO's step
+static uint32_t cursor_frequency(void)
+{
+    uint32_t low;
+    uint32_t high;
+    uint32_t step = vfo_screen_step_of(vfo());
+    uint32_t f;
+
+    scan_range(&low, &high);
+    f = low + (uint32_t)(((uint64_t)(high - low + 1) * ((2U * (uint32_t)scan_cursor) + 1U)) / (2U * SCAN_VIEW_BINS));
+    f = low + (((f - low) + (step / 2U)) / step) * step;
+    return (f > high) ? high : f;
+}
+
+// MENU while it sweeps on: the scan ends there, the VFO on the cursor's frequency; a signal standing out of the noise
+// in its bin: on that signal's point (the strongest of the bin), not a step or two off it
+static void tune_cursor(void)
+{
+    uint32_t f = cursor_frequency();
+    int floor = scan_view_floor(&scan_page);
+    uint8_t stored = scan_page.bins[scan_cursor];
+
+    if ((stored != 0) && (floor != 0) && (((int)stored - 200) >= (floor + SCAN_CURSOR_PEAK_DB))) {
+        uint32_t peak = radio_sweep_peak((uint16_t)scan_cursor);
+
+        f = (peak != 0) ? peak : f;
+    }
+
+    sweeping = false;
+    radio_sweep_stop();
+    scan_stop(&scan);
+    if (codeplug_frequency_is_valid(f)) {
+        vfo()->rx_freq = f;
+    }
+    changed();
+}
+
+static bool sweeping_on(void)
+{
+    return scan.active && sweeping && !scan_stops;
 }
 
 // On the timer while scanning; true: redraw. The VFO is saved when the scan ends, not at each step
@@ -558,17 +649,37 @@ static bool scan_step(void)
     bool was_active = scan.active;
     uint32_t f;
 
+    if (sweeping && sweep_paused) {
+        return false;
+    }
+    if (sweeping) {
+        uint8_t signals[SCAN_VIEW_BINS];
+        uint32_t passes = radio_sweep_read(signals, SCAN_VIEW_BINS);
+
+        scan_view_sweep(&scan_page, signals, passes, vfo()->rx_freq, scan_threshold());
+        if (radio_sweep_found(&f)) {
+            if (scan_skipped(f)) { // left out with *: on past it
+                sweep_from(f, 1);
+                return true;
+            }
+            sweeping = false; // the VFO there, checked as a step
+            vfo()->rx_freq = f;
+            changed();
+            scan_moved(&scan, scan_dwell());
+        }
+        return true;
+    }
     if (!scan_tick(&scan, scan_kind())) {
         return was_active && !scan.active;
     }
-    f = scan_next();
-    if (f == 0) {
+    uint16_t samples;
+    uint8_t peak = radio_scan_peak(&samples); // DMR / P25: read every few ms; else the last reading
+
+    scan_view_reading(&scan_page, vfo()->rx_freq, (samples > 0) ? peak : radio_signal_raw(), vfo()->rx_freq);
+    sweep_from(vfo()->rx_freq, 1); // nothing more here: sweeping on from the next point
+    if (!sweeping) {
         scan_stop(&scan);
-        return true;
     }
-    vfo()->rx_freq = f;
-    changed();
-    scan_moved(&scan, scan_dwell());
     return true;
 }
 
@@ -672,12 +783,22 @@ static void enter(void *arg)
     green_down = red_down = false;
     held = 0;
     scan_on_boot_enter(dual_watch_show()); // dual watch on: shown over this screen, its selected path this VFO
+    if ((arg == NULL) && (scan_resume != 0)) { // back from the scan page's menu: on with its settings
+        int8_t direction = scan_resume;
+        int16_t cursor = scan_cursor;
+
+        scan_resume = 0;
+        scan_begin(direction);
+        scan_cursor = cursor; // where it was (the range may have moved: kept within it)
+        scan_cursor = (scan_cursor >= SCAN_VIEW_BINS) ? (SCAN_VIEW_BINS - 1) : scan_cursor;
+    }
 }
 
 static void leave(void)
 {
     ysf_hash_cancel();
     scan_stop(&scan);
+    sweep_end();
     digit_entry_stop(&entry);
 }
 
@@ -859,6 +980,140 @@ static bool handle_key(const ui_event_t *ev)
     return false;
 }
 
+/* The scan page's menu (MENU held while scanning, docs/ui-design.md): what the scan does, changed without leaving it
+   for long (the scan is on again with them when the menu is left: enter()) */
+static void format_mhz_short(uint32_t frequency, char *out, size_t size);
+
+static void menu_stops_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_option(EXTRA_OPTION_SCAN_STOPS) ? TEXT_ON : TEXT_OFF));
+}
+
+static void menu_stops_change(int direction, uint8_t modifiers)
+{
+    (void)direction;
+    (void)modifiers;
+    extra_option_set(EXTRA_OPTION_SCAN_STOPS, !extra_option(EXTRA_OPTION_SCAN_STOPS));
+}
+
+static void menu_threshold_format(char *buffer, size_t size)
+{
+    int dbm = scan_threshold();
+
+    if (dbm == 0) {
+        snprintf(buffer, size, "%s", text(TEXT_OFF));
+    } else {
+        snprintf(buffer, size, "%d dBm", dbm);
+    }
+}
+
+static void menu_threshold_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    scan_threshold_step(direction);
+}
+
+// A limit of the range: 1 MHz a step (a side key held: the VFO's step); the range kept valid
+static void range_change(bool high_edge, int direction, uint8_t modifiers)
+{
+    int n = vfo_screen_current();
+    uint32_t low;
+    uint32_t high;
+    uint32_t step = (modifiers & (UI_MODIFIER_SK1 | UI_MODIFIER_SK2)) ? vfo_screen_step_of(vfo()) : 100000U;
+    uint32_t *edge;
+
+    scan_range(&low, &high);
+    edge = high_edge ? &high : &low;
+    if ((direction < 0) && (*edge < step)) {
+        ui_key_beep(SOUND_ERROR);
+        return;
+    }
+    *edge = (direction > 0) ? (*edge + step) : (*edge - step);
+    if ((low >= high) || !codeplug_frequency_is_valid(low) || !codeplug_frequency_is_valid(high)) {
+        ui_key_beep(SOUND_ERROR);
+        return;
+    }
+    settings.vfo_scan_low[n] = low;
+    settings.vfo_scan_high[n] = high;
+}
+
+static void menu_low_format(char *buffer, size_t size)
+{
+    uint32_t low;
+    uint32_t high;
+
+    scan_range(&low, &high);
+    format_mhz_short(low, buffer, size);
+}
+
+static void menu_high_format(char *buffer, size_t size)
+{
+    uint32_t low;
+    uint32_t high;
+
+    scan_range(&low, &high);
+    format_mhz_short(high, buffer, size);
+}
+
+static void menu_low_change(int direction, uint8_t modifiers)
+{
+    range_change(false, direction, modifiers);
+}
+
+static void menu_high_change(int direction, uint8_t modifiers)
+{
+    range_change(true, direction, modifiers);
+}
+
+// The VFO's step ("12.5 kHz")
+static void menu_step_format(char *buffer, size_t size)
+{
+    unsigned step = vfo_screen_step_of(vfo()); // 10 Hz
+    unsigned hundredths = step % 100;
+
+    if (hundredths == 0) {
+        snprintf(buffer, size, "%u kHz", step / 100);
+    } else if ((hundredths % 10) == 0) {
+        snprintf(buffer, size, "%u.%u kHz", step / 100, hundredths / 10);
+    } else {
+        snprintf(buffer, size, "%u.%02u kHz", step / 100, hundredths);
+    }
+}
+
+static void menu_step_change(int direction, uint8_t modifiers)
+{
+    codeplug_channel_t *v = vfo();
+    int step = (int)((v->vfo_flag5 >> VFO_STEP_SHIFT) % VFO_SCREEN_STEPS) + direction;
+
+    (void)modifiers;
+    step = (step < 0) ? 0 : ((step >= VFO_SCREEN_STEPS) ? (VFO_SCREEN_STEPS - 1) : step);
+    v->vfo_flag5 = (uint8_t)((v->vfo_flag5 & 0x0F) | (step << VFO_STEP_SHIFT));
+    changed();
+}
+
+static const ui_custom_t menu_stops = {menu_stops_format, menu_stops_change, NULL, true};
+static const ui_custom_t menu_threshold = {menu_threshold_format, menu_threshold_change, NULL, false};
+static const ui_custom_t menu_low = {menu_low_format, menu_low_change, NULL, false};
+static const ui_custom_t menu_high = {menu_high_format, menu_high_change, NULL, false};
+static const ui_custom_t menu_step = {menu_step_format, menu_step_change, NULL, false};
+
+static const ui_item_t scan_menu_items[] = {
+    {TEXT_SCAN_STOP_ON_SIGNAL, ICONS_COUNT, UI_ITEM_CUSTOM, &menu_stops, NULL},
+    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &options_scan_mode, NULL},
+    {TEXT_SCAN_DELAY, ICONS_COUNT, UI_ITEM_NUMBER, &options_scan_delay, NULL},
+    {TEXT_SCAN_THRESHOLD, ICONS_COUNT, UI_ITEM_CUSTOM, &menu_threshold, NULL},
+    {TEXT_SCAN_FROM, ICONS_COUNT, UI_ITEM_CUSTOM, &menu_low, NULL},
+    {TEXT_SCAN_TO, ICONS_COUNT, UI_ITEM_CUSTOM, &menu_high, NULL},
+    {TEXT_STEPFREQ, ICONS_COUNT, UI_ITEM_CUSTOM, &menu_step, NULL},
+    {TEXT_SCAN_LOCKOUTS, ICONS_COUNT, UI_ITEM_SCREEN, &pick_list_screen, (void *)&lockouts_list},
+};
+
+static const ui_list_t scan_menu = {
+    .title = TEXT_SCAN_SETTINGS,
+    .items = scan_menu_items,
+    .count = (uint8_t)(sizeof(scan_menu_items) / sizeof(scan_menu_items[0])),
+};
+
 static bool handle_event(const ui_event_t *ev)
 {
     switch (ev->type) {
@@ -867,7 +1122,55 @@ static bool handle_event(const ui_event_t *ev)
         case UI_EVENT_KEY_REPEAT:
         case UI_EVENT_KEY_RELEASE: {
             held = ev->modifiers;
-            switch (scan_key(&scan, ev)) {
+            // MENU while scanning: a press the scan page's menu (on its release, as the main menu opens); held: to
+            // the cursor's frequency sweeping on, else the scan ends where it is
+            if (scan.active && (ev->key == UI_KEY_GREEN) && (ev->modifiers == 0)) {
+                if (ev->type == UI_EVENT_KEY_PRESS) {
+                    menu_down = true;
+                } else if ((ev->type == UI_EVENT_KEY_LONG) && menu_down) {
+                    menu_down = false;
+                    if (sweeping_on()) {
+                        tune_cursor();
+                    } else {
+                        scan_stop(&scan);
+                        sweep_end();
+                    }
+                } else if ((ev->type == UI_EVENT_KEY_RELEASE) && menu_down) {
+                    menu_down = false;
+                    scan_resume = scan.direction;
+                    ui_push(&list_screen, (void *)&scan_menu); // leave() ends the scan; enter() scans again
+                }
+                return true;
+            }
+            /* The scan page's arrows: UP / DOWN the threshold; LEFT / RIGHT hold the sweep and go on (RIGHT up, LEFT
+               down), on a signal they go on as UP / DOWN do in the scan (scan_key(): the channel scan keeps those) */
+            ui_event_t arrow = *ev;
+            bool horizontal = (ev->key == UI_KEY_LEFT) || (ev->key == UI_KEY_RIGHT);
+
+            if ((scan.active || scan.stopped) && (ev->modifiers == 0) &&
+                ((ev->key == UI_KEY_UP) || (ev->key == UI_KEY_DOWN))) {
+                if ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) {
+                    scan_threshold_step((ev->key == UI_KEY_UP) ? 1 : -1);
+                }
+                return true;
+            }
+            if (scan.active && sweeping && horizontal && (ev->modifiers == 0)) {
+                if (ev->type == UI_EVENT_KEY_PRESS) {
+                    if (sweep_paused) {
+                        scan.direction = (int8_t)((ev->key == UI_KEY_RIGHT) ? 1 : -1);
+                        sweep_from((sweep_at != 0) ? sweep_at : vfo()->rx_freq, 0);
+                    } else {
+                        sweep_at = radio_sweep_position();
+                        radio_sweep_stop();
+                        sweep_paused = true;
+                    }
+                }
+                return true;
+            }
+            if ((scan.active || scan.stopped) && horizontal && (ev->modifiers == 0)) {
+                arrow.key = (ev->key == UI_KEY_RIGHT) ? UI_KEY_UP : UI_KEY_DOWN; // the scan's go on
+            }
+            switch (scan_key(&scan, &arrow)) {
                 case SCAN_KEY_SKIP:
                     ui_key_beep(scan_skipped_add(&scan_skipped_frequencies, vfo()->rx_freq) ? SOUND_KEY : SOUND_ERROR);
                     (void)keymap_action(ev, KEYMAP_SCREEN_VFO);
@@ -893,6 +1196,12 @@ static bool handle_event(const ui_event_t *ev)
         }
         case UI_EVENT_ROTARY:
             held = ev->modifiers;
+            if (sweeping_on()) { // the knob: the cursor
+                int c = scan_cursor + ev->steps;
+
+                scan_cursor = (int16_t)((c < 0) ? 0 : ((c >= SCAN_VIEW_BINS) ? (SCAN_VIEW_BINS - 1) : c));
+                return true;
+            }
             switch (scan_rotary(&scan, ev->steps)) {
                 case SCAN_KEY_USED:
                     return true;
@@ -919,8 +1228,11 @@ static bool handle_event(const ui_event_t *ev)
             }
             if (scan.active) {
                 bool redraw = scan_step();
+                bool was_on_signal = scan_page.on_signal;
 
-                redraw = scan_view_changed(&scan) || redraw;
+                scan_view_track(&scan_page, scan_on_signal(&scan), vfo()->rx_freq, vfo()->rx_freq,
+                                radio_signal_dbm());
+                redraw = scan_view_changed(&scan) || (was_on_signal != scan_page.on_signal) || redraw;
                 if (scan.active) {
                     ui_timer_start(SCAN_TICK_MS);
                 }
@@ -982,12 +1294,17 @@ static bool handle(const ui_event_t *ev)
         char name[16];
 
         scan_stop(&scan);
+        sweep_end();
         digit_entry_stop(&entry);
         snprintf(name, sizeof(name), "VFO %c", (vfo_screen_current() == 0) ? 'A' : 'B');
         tx_screen_open("VFO", name, &radio_ch);
         return false;
     }
     redraw = handle_event(ev);
+    if (sweeping && !scan.active) { // a key stopped the scan while it swept
+        sweep_end();
+        redraw = true;
+    }
     return redraw;
 }
 
@@ -1100,6 +1417,70 @@ static void draw_frequency(int32_t card_y, bool is_tx, uint32_t frequency, unsig
     }
 }
 
+static void draw_mode_bar(const codeplug_channel_t *v);
+
+// While scanning (and stopped on a signal): the scan page (scan_view.h) instead of the VFO's, its range in the header,
+// the scan's state in the bottom bar
+static void draw_scan_page(const codeplug_channel_t *v)
+{
+    uint32_t low;
+    uint32_t high;
+    scan_card_t card;
+    char state[32];
+    char name[48];
+    char range[32];
+    char low_text[12];
+    char high_text[12];
+    scan_view_page_t page = {0};
+    bars_hint_t menu_hint = {BARS_KEY_MENU, text(TEXT_MENU)};
+    bars_hint_t back_hint = {BARS_KEY_BACK, text(TEXT_UI_BACK)};
+    qso_summary_t summary;
+    char cursor_text[16];
+    char mode_text[16];
+    char tone_text[12];
+
+    scan_range(&low, &high);
+    format_mhz_short(low, low_text, sizeof(low_text));
+    format_mhz_short(high, high_text, sizeof(high_text));
+    snprintf(range, sizeof(range), "%s - %s", low_text, high_text);
+    scan_card_fill(&scan, &card, state, sizeof(state)); // its title: the state, in the header after the VFO
+    if (sweep_paused) {
+        snprintf(state, sizeof(state), "%s", text(TEXT_SCAN_PAUSED));
+    }
+    snprintf(name, sizeof(name), "VFO %c  %s", (vfo_screen_current() == 0) ? 'A' : 'B', state);
+    page.left = name;
+    page.right = range;
+    page.threshold = scan_threshold();
+    if (fb_window_rows(0, 1) && !sweep_paused) { // the frame's first strip: the sweep's place for all of it
+        sweep_at = radio_sweep_position();
+    }
+    if (sweeping_on()) { // the cursor where the knob put it
+        page.cursor = cursor_frequency();
+    } else if (sweeping || !scan_on_signal(&scan)) { // stopping on signals: the cursor goes with the sweep (or checks)
+        page.cursor = (sweeping && (sweep_at != 0)) ? sweep_at : v->rx_freq;
+    } else { // standing on a signal: the stop
+        page.cursor = v->rx_freq;
+        page.stop = v->rx_freq;
+        page.frequency = v->rx_freq;
+        page.dbm = radio_signal_dbm();
+        if (qso_panel_summary(v->mode, codeplug_colour_code(v), &summary)) {
+            page.info_title = summary.title;
+            page.info_text = summary.text[0] ? summary.text : NULL;
+            page.info_line = summary.line[0] ? summary.line : NULL;
+        } else { // FM (a digital mode before its caller is known): the mode and bandwidth, the VFO's tone
+            snprintf(mode_text, sizeof(mode_text), "%s %s", codeplug_mode_name(v->mode),
+                     ((v->mode == CODEPLUG_MODE_FM) && (v->flag4 & FLAG4_BANDWIDTH_25K)) ? "25K" : "12.5K");
+            page.chips[0] = mode_text;
+            tones_format(v->rx_tone, tone_text, sizeof(tone_text));
+            page.chips[1] = tone_text[0] ? tone_text : NULL;
+        }
+    }
+    digit_entry_format_frequency(page.cursor, cursor_text, sizeof(cursor_text));
+    page.cursor_label = cursor_text;
+    scan_view_draw(&scan_page, &page);
+    bars_draw_hints(&menu_hint, NULL, &back_hint); // the scan page's keys: its menu, the way out
+}
+
 static void draw(void)
 {
     const codeplug_channel_t *v = vfo();
@@ -1146,6 +1527,10 @@ static void draw(void)
         return;
     }
     draw_status_bar(v);
+    if (scan_card_shown(&scan)) {
+        draw_scan_page(v);
+        return;
+    }
 
     // Which VFO, the step: the page's header line (card.c)
     char step_text[24];
@@ -1238,10 +1623,17 @@ static void draw(void)
     }
 
     s_meter_data_t meter = {.compact = true, .active = true};
-    bars_mode_t bottom = {0};
 
     vfo_screen_signal(&meter);
     s_meter_draw(S_METER_Y, &meter);
+    draw_mode_bar(v);
+}
+
+// The bottom bar: the mode, the power, the bandwidth or DMR's timeslot and colour code
+static void draw_mode_bar(const codeplug_channel_t *v)
+{
+    bars_mode_t bottom = {0};
+
     bottom.mode = codeplug_mode_name(v->mode);
     bottom.item1 = power_text(v);
     bottom.item2 = ((v->mode == CODEPLUG_MODE_FM) && (v->flag4 & FLAG4_BANDWIDTH_25K)) ? "25K" : "12.5K";

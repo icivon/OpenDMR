@@ -157,9 +157,9 @@ static void draw(void)
     tx = (s.show == HOTSPOT_SHOW_TX) || (s.show == HOTSPOT_SHOW_CW);
     snprintf(cc, sizeof(cc), "CC%u", s.colour_code);
     bar.state = tx ? BARS_TRANSMITTING : ((s.show == HOTSPOT_SHOW_RX) ? BARS_RECEIVING : BARS_IDLE);
-    bar.item1 = "DMR";
+    bar.item1 = s.ysf ? "YSF" : "DMR";
     bar.item1_bold = true;
-    bar.item2 = cc;
+    bar.item2 = s.ysf ? NULL : cc;
     bars_draw_status(&bar);
 
     // "Hotspot", the power on the right (none while waiting)
@@ -176,6 +176,15 @@ static void draw(void)
             break;
         case HOTSPOT_SHOW_RX:
         case HOTSPOT_SHOW_TX:
+            if (s.ysf) {
+                draw_call(s.ysf_caller.source[0] ? s.ysf_caller.source : "YSF", tx);
+                if (s.ysf_caller.valid) {
+                    snprintf(buffer, sizeof(buffer), "DG-ID %u", (unsigned)s.ysf_caller.dgid);
+                    (void)chip_draw_icon(WIDGET_SAFE, CALL_Y + CALL_H + CHIPS_GAP, ICONS_TALKGROUP, buffer,
+                                         &font_roboto17, (tx ? THEME_COLOUR_TX : THEME_COLOUR_RX), true);
+                }
+                break;
+            }
             snprintf(buffer, sizeof(buffer), "ID %lu", (unsigned long)s.source);
             draw_call(buffer, tx);
             if (s.destination != 0) { // the TG or PC on a chip under it

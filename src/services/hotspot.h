@@ -32,12 +32,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-// The DMR hotspot (hotspot.c, from the main firmware's functions/hotspot.c, OpenGD77 VK3KYY / F1RMB): the radio as
-// the MMDVM modem of MMDVMHost (Pi-Star) or BlueDV, on the programming cable (115200 8N1). With the hotspot type of
-// the general options set, an MMDVM frame on the cable starts it: the UI shows the hotspot screen (hotspot_screen.c),
-// which starts and ends it; the radio transmits what the network sends and sends the network what it receives, DMR
-// simplex (DMO) on the frequencies, colour code and power MMDVMHost sets. MMDVMHost silent for 20 s ends it; BlueDV:
-// the right key. The CW ID of MMDVMHost is sent in FM.
+#include "ysf_core.h"
+
+// The DMR and YSF hotspot (hotspot.c, from the main firmware's functions/hotspot.c, OpenGD77 VK3KYY / F1RMB): the
+// radio as the MMDVM modem of MMDVMHost (Pi-Star) or BlueDV, on the programming cable (115200 8N1). With the hotspot
+// type of the general options set, an MMDVM frame on the cable starts it: the UI shows the hotspot screen
+// (hotspot_screen.c), which starts and ends it; the radio transmits what the network sends and sends the network what
+// it receives, simplex on the frequencies and power MMDVMHost sets: DMR (DMO, its colour code) or YSF (ysf_radio.c),
+// as MMDVMHost enables them. MMDVMHost silent for 20 s ends it; BlueDV: the right key. The CW ID of MMDVMHost is sent
+// in FM.
 
 void hotspot_init(void); // its task
 
@@ -61,6 +64,7 @@ typedef enum {
 typedef struct {
     hotspot_show_t show;
     bool bluedv;
+    bool ysf;
     bool pocsag;           // MMDVMHost has set the POCSAG mode
     uint32_t rx_freq;      // 10 Hz units
     uint32_t tx_freq;
@@ -69,9 +73,14 @@ typedef struct {
     uint32_t source;       // the call shown (RX or TX)
     uint32_t destination;
     bool private_call;
+    ysf_caller_t ysf_caller;
     char ip[22];           // from MMDVMHost's CAST display driver
 } hotspot_status_t;
 
 void hotspot_get_status(hotspot_status_t *status);
+
+// Called by the YSF demodulator. UART writes stay in the hotspot task.
+void hotspot_ysf_rx(const uint8_t *dibits, bool ended);
+bool hotspot_ysf_tx_allowed(void);
 
 #endif

@@ -47,7 +47,6 @@ typedef struct {
     uint8_t shown;    // the S meter scale of the main firmware (radioGetRxSignalShown()): S1 at 81, 6 a unit, S9 at 129
     bool open;        // squelch open (audio)
     uint32_t rx_freq; // 10 Hz units; 0: the channel shown on the channel screen
-    bool digital;     // DMR, else FM
 } rssi_signal_t;
 
 #endif

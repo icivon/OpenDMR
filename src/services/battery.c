@@ -47,12 +47,14 @@
 #define AVERAGE_DIV       20 // smoothing: about 20 s (was 1000, ~17 min: the low state came too late)
 #define SETTLE_MS         1500
 #define TX_HOLD_S         3 // samples skipped after a transmission: the voltage sags under the PA and comes back
+#define SHOWN_BAND        90 // 9 mV, half of 1 %: the percentage follows the average past this, not its noise
 #define FULL_X10          82 // 8.2 V
 #define EMPTY_X10         64 // 6.4 V: 0 % below this
-#define LOW_X10           67 // 6.7 V (~16 %): the warning state, before the battery runs out
+#define LOW_X10           67 // shown as 6.7 V (below 6.75 V, ~19 %): the warning state, before the battery runs out
 #define LOW_CLEAR_X10     69 // 6.9 V: the warning clears (hysteresis)
 
 static volatile int32_t average_x10_x1000 = 0; // the average x 1000: no float in the interrupt, no truncation
+static volatile int32_t shown_x10_x1000 = 0;   // the average as the percentage shows it (SHOWN_BAND)
 static volatile bool low_state = false;
 static uint8_t tx_hold_s = 0;
 
@@ -65,7 +67,9 @@ static uint16_t history_seconds = 0;
 
 void RAM_CODE battery_sample_1s(void)
 {
-    int voltage = ((adc_read_battery() * 10) / ADC_PER_VOLT_X100) + ((settings.battery_calibration & 0x0F) - 5);
+    // 0.1 mV, the average's unit: with coarser steps a falling average stops short of the reading
+    int voltage =
+        ((adc_read_battery() * 10000) / ADC_PER_VOLT_X100) + (((settings.battery_calibration & 0x0F) - 5) * 1000);
 
     if (radio_is_transmitting()) {
         tx_hold_s = TX_HOLD_S; // the sag under the PA: neither the average nor the low state
@@ -76,12 +80,16 @@ void RAM_CODE battery_sample_1s(void)
         return;
     }
     if (systime_get_ms() < SETTLE_MS) {
-        average_x10_x1000 = voltage * 1000;
+        average_x10_x1000 = voltage;
+        shown_x10_x1000 = voltage;
     } else {
         // exponential average: the average voltage moves 1 / AVERAGE_DIV of the way to this sample
-        int avg_v = (int)(average_x10_x1000 / 1000);
-
-        average_x10_x1000 += (voltage - avg_v) * (1000 / AVERAGE_DIV);
+        average_x10_x1000 += (voltage - average_x10_x1000) / AVERAGE_DIV;
+    }
+    if (average_x10_x1000 > (shown_x10_x1000 + SHOWN_BAND)) {
+        shown_x10_x1000 = average_x10_x1000 - SHOWN_BAND;
+    } else if (average_x10_x1000 < (shown_x10_x1000 - SHOWN_BAND)) {
+        shown_x10_x1000 = average_x10_x1000 + SHOWN_BAND;
     }
     {
         int v = (int)((average_x10_x1000 + 500) / 1000);
@@ -120,7 +128,7 @@ int battery_voltage_x10(void)
 
 int battery_percent(void)
 {
-    int percent = (int)(((average_x10_x1000 / 10) - (EMPTY_X10 * 100)) / (FULL_X10 - EMPTY_X10));
+    int percent = (int)(((shown_x10_x1000 / 10) - (EMPTY_X10 * 100)) / (FULL_X10 - EMPTY_X10));
 
     return (percent < 0) ? 0 : ((percent > 100) ? 100 : percent);
 }

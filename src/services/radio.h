@@ -49,7 +49,6 @@ void radio_set_channel(const codeplug_channel_t *channel);
 bool radio_get_channel(codeplug_channel_t *channel); // the channel given; false: none
 void radio_retune(void); // the channel tuned again (a new frequency correction, freq_cal.h)
 uint32_t radio_rx_frequency(void);                   // 0: no channel
-bool radio_channel_is_dmr(void);
 int radio_band_of(uint32_t frequency); // the band of the settings' squelch defaults: 0 VHF, 1 220 MHz, 2 UHF
 // P25 trunk following: on a P25 control channel (codeplug_channel_p25_trunk()), not scanning (the dual watch may).
 // Retunes are applied by the radio task.
@@ -168,5 +167,28 @@ void radio_set_dual_watch(bool on);
 void radio_set_dual_watch_held(bool held);
 // Scanning a digital channel: the strongest reading since the last retune settled, and how many (0: none yet)
 uint8_t radio_scan_peak(uint16_t *samples);
+
+// The sweep (radio_sweep.c, #576): on an analog channel (the screen sets one: an FM copy) the receiver steps over count
+// points from first, step apart (10 Hz), settle_ms on each, round and round from point from, the way of direction;
+// each point's signal reading (the raw RSSI, as radio_signal_raw()) into bins (the strongest in each, this pass).
+// trigger: a point over the floor and not under threshold_dbm (0: none) stops it there (radio_sweep_found()). stop:
+// back on the channel's frequency
+#define RADIO_SWEEP_MAX 160
+typedef struct {
+    uint32_t first;
+    uint32_t step;
+    uint32_t count;
+    uint16_t bins; // 2 .. RADIO_SWEEP_MAX
+    uint8_t settle_ms;
+    int8_t direction; // 1 up, -1 down
+    bool trigger;
+    int16_t threshold_dbm;
+} radio_sweep_t;
+bool radio_sweep_start(const radio_sweep_t *sweep, uint32_t from); // the same row again: its readings kept
+void radio_sweep_stop(void);
+uint32_t radio_sweep_read(uint8_t *out, uint16_t count); // the bins; returns the passes done
+bool radio_sweep_found(uint32_t *frequency);             // once: the trigger stopped it at frequency
+uint32_t radio_sweep_position(void);                     // the frequency tuned now
+uint32_t radio_sweep_peak(uint16_t bin); // where a bin's reading was (its strongest point); 0: none yet
 
 #endif

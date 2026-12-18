@@ -53,6 +53,12 @@
                                                     // (aprs_radio.c; off: through the CPU, the noise reduced)
 #define EXTRA_OPTION_AUTOLOCK_PTT_FREE   (1UL << 12) // the auto lock takes the keypad only (#442; off: the PTT too, as
                                                     // the main firmware)
+#define EXTRA_OPTION_SCAN_STOPS          (1UL << 13) // the VFO scan stops on a signal (the scan page's menu; off: it
+                                                    // sweeps on, the cursor picks one)
+
+// Bits 16 - 23: the scan's signal threshold (scan.c), minus dBm; 0: none (the block has no byte left for it)
+#define EXTRA_OPTIONS_SCAN_THRESHOLD_SHIFT 16
+#define EXTRA_OPTIONS_SCAN_THRESHOLD_MASK  (0xFFUL << EXTRA_OPTIONS_SCAN_THRESHOLD_SHIFT)
 
 #define EXTRA_OPTIONS_SAT_ELEVATION_MAX 89 // 90 degrees is the highest possible pass
 
@@ -86,6 +92,8 @@ void extra_options_get_block(extra_options_block_t *copy);
 void extra_options_set_block(const extra_options_block_t *copy); // saved at once when it differs
 bool extra_option(uint32_t bit);
 void extra_option_set(uint32_t bit, bool on); // saved at once
+int extra_options_scan_threshold(void);            // dBm; 0: none
+void extra_options_set_scan_threshold(int dbm);     // saved at once when it differs
 uint8_t extra_options_theme(void);          // the theme chosen (display.c); 0xFF: none yet
 void extra_options_set_theme(uint8_t theme); // saved at once
 uint8_t extra_options_sms_format(void);                    // DMR text messages sent: dmr_sms.h DMR_SMS_xxx

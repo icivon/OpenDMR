@@ -31,6 +31,7 @@
 
 #include <stdbool.h>
 #include "dmr.h"
+#include "last_heard.h"
 #include "p25_radio.h"
 #include "nxdn_radio.h"
 #include "m17_radio.h"
@@ -53,5 +54,15 @@ void qso_panel_draw_ysf(const ysf_call_t *call, const char *channel_name, const 
 // A D-STAR caller: MY1/MY2 large ("D-STAR" dimmed before the header is known), YOUR over the S meter (CQCQCQ: a
 // group call), RPT1 right of it unless DIRECT; the slow data's message in the name's place while there is one
 void qso_panel_draw_dstar(const dstar_call_t *call, const char *channel_name, const char *power);
+
+// A caller in a few lines (the scan page): the callsign (the ID when not known), the rest after it (ID, name), and a
+// line of the call (talk group, slot, code ...)
+typedef struct {
+    char title[16];
+    char text[LAST_HEARD_TEXT_SIZE + 12]; // "ID " before the rest
+    char line[40];
+} qso_summary_t;
+// The call on the channel in mode now (frame_values.h); false: none, or its caller not known yet
+bool qso_panel_summary(uint8_t mode, uint8_t colour_code, qso_summary_t *out);
 
 #endif

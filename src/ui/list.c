@@ -512,15 +512,16 @@ static void draw(void)
         list_view_draw_row(row, &data);
     }
 
-    // as the keys sit: the menu key on the left where it does something (select_item()), the arrows in the middle,
-    // on the right the knob on a value, else the back key
+    // as the keys sit: on the left the menu key where it does something (select_item()), on a value the knob in its
+    // place (the menu key does nothing there), the arrows in the middle, the back key always on the right
     bool value = (selected < l->count) && item_adjustable(&l->items[selected]);
     bool opens = (selected < l->count) && item_selectable(&l->items[selected]);
-    bars_hint_t menu = {BARS_KEY_MENU, opens ? text(TEXT_UI_SELECT) : NULL};
+    bars_hint_t left = {value ? BARS_KEY_KNOB : BARS_KEY_MENU,
+                        value ? text(TEXT_UI_CHANGE) : (opens ? text(TEXT_UI_SELECT) : NULL)};
     bars_hint_t arrows = {BARS_KEY_ARROWS, text(TEXT_UI_MOVE)};
-    bars_hint_t right = {value ? BARS_KEY_KNOB : BARS_KEY_BACK, text(value ? TEXT_UI_CHANGE : TEXT_UI_BACK)};
+    bars_hint_t back = {BARS_KEY_BACK, text(TEXT_UI_BACK)};
 
-    bars_draw_hints(&menu, &arrows, &right);
+    bars_draw_hints(&left, &arrows, &back);
 }
 
 const ui_screen_t list_screen = {

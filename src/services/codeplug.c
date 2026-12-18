@@ -549,8 +549,11 @@ static void power_off_save(void)
  * codeplugSetVFO_ChannelData(). flash_write() erases a sector only when its data change.
  */
 
-// RADIO_HARDWARE_FREQUENCY_BANDS (trx.c, not the datasheet ranges): VHF, 220 MHz, UHF, in 10 Hz; and below VHF the
-// aviation band, receive only (the FD6818 tunes there, the front end is not made for it: less sensitive).
+// RADIO_HARDWARE_FREQUENCY_BANDS (trx.c, not the datasheet ranges): VHF, 220 MHz, UHF, in 10 Hz; and around them
+// receive only all the FD6818 tunes to (#585, measured with a HackRF): it locks 15.9 - 629.9 MHz (not 630 - 760;
+// above, its "lock" is at half the frequency: not offered). The front end is made for the TX bands: 99 - 200 MHz as
+// sensitive as 2 m, under 88 MHz and over 470 MHz 30 - 90 dB less, under 60 and over 560 MHz nothing heard; open for
+// those who change the hardware
 static const struct {
     uint32_t min;
     uint32_t max;
@@ -559,10 +562,12 @@ static const struct {
 #if defined(BOARD_DM36)
     {DM36_SHORTWAVE_RX_MIN, DM36_SHORTWAVE_RX_MAX, false},
 #endif
-    {10800000, 13699750, false},
+    {1600000, 13699750, false},
     {13700000, 18000000, true},
+    {18000250, 19999750, false},
     {20000000, 27997500, true},
     {28000000, 52000000, true},
+    {52000250, 62800000, false},
 };
 
 static int band_index(uint32_t frequency)

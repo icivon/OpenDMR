@@ -134,6 +134,8 @@ bool is_analog(void);
 bool is_wide(void);
 void post_signal(void);
 void lna(bool on, uint32_t frequency);
+bool radio_sweep_work(bool applied); // radio_sweep.c (applied: a channel set up just now); true: sweeping, no machine
+uint32_t radio_sweep_wait_ms(uint32_t otherwise); // the radio task's sleep while sweeping
 void squelch_close(void);
 void standby_led_pass(void); // receiving: the standby LED's flash (#415)
 void receive_on(void);

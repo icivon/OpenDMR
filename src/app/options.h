@@ -37,4 +37,8 @@ extern const ui_list_t radio_options;   // radio_options.c
 extern const ui_list_t sound_options;   // sound_options.c
 extern const ui_list_t aprs_options;    // aprs_options.c
 
+// Items shared with the scan page's menu (vfo_screen.c): the scan mode and delay (radio_options.c)
+extern const ui_choice_t options_scan_mode;
+extern const ui_number_t options_scan_delay;
+
 #endif

@@ -90,6 +90,22 @@ void extra_option_set(uint32_t bit, bool on)
     }
 }
 
+int extra_options_scan_threshold(void)
+{
+    return -(int)((block.bits & EXTRA_OPTIONS_SCAN_THRESHOLD_MASK) >> EXTRA_OPTIONS_SCAN_THRESHOLD_SHIFT);
+}
+
+void extra_options_set_scan_threshold(int dbm)
+{
+    uint32_t value = ((dbm < 0) && (dbm > -256)) ? (uint32_t)(-dbm) : 0;
+    uint32_t bits = (block.bits & ~EXTRA_OPTIONS_SCAN_THRESHOLD_MASK) | (value << EXTRA_OPTIONS_SCAN_THRESHOLD_SHIFT);
+
+    if (bits != block.bits) {
+        block.bits = bits;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
 uint8_t extra_options_sat_elevation(void)
 {
     uint8_t stored = block.sat_elevation; // degrees + 1

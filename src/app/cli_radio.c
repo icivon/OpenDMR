@@ -405,6 +405,49 @@ static void run_ssb_off(cli_args_t *args, cli_out_t *out)
     cli_ok(out);
 }
 
+// spectrum FIRST STEP COUNT SETTLE: the receiver swept (radio_sweep_start(), 10 Hz units, SETTLE ms on each point) on
+// the analog channel there is; spectrum read: passes=, signal= (a hex byte per point, the raw RSSI); spectrum off
+static void run_spectrum(cli_args_t *args, cli_out_t *out)
+{
+    static uint16_t count;
+
+    if ((args->count == 1) && (strcmp(args->word[0], "off") == 0)) {
+        radio_sweep_stop();
+        cli_ok(out);
+        return;
+    }
+    if ((args->count == 1) && (strcmp(args->word[0], "read") == 0)) {
+        uint8_t signals[RADIO_SWEEP_MAX];
+        char hex[(2 * RADIO_SWEEP_MAX) + 1];
+        uint32_t passes = radio_sweep_read(signals, count);
+
+        for (uint16_t i = 0; i < count; i++) {
+            snprintf(&hex[2 * i], 3, "%02x", signals[i]);
+        }
+        hex[2 * count] = 0;
+        cli_put(out, "passes", "%lu", (unsigned long)passes);
+        cli_put(out, "signal", "%s", hex);
+        return;
+    }
+    uint32_t first;
+    int32_t step;
+    int32_t n;
+    int32_t settle;
+
+    if ((args->count != 4) || !cli_unsigned(out, args->word[0], 1, 200000000, &first) ||
+        !cli_number(out, args->word[1], 1, 10000000, &step) ||
+        !cli_number(out, args->word[2], 2, RADIO_SWEEP_MAX, &n) || !cli_number(out, args->word[3], 1, 200, &settle)) {
+        if (args->count != 4) {
+            cli_error(out, "args");
+        }
+        return;
+    }
+    count = (uint16_t)n;
+    radio_sweep_t sweep = {first, (uint32_t)step, count, count, (uint8_t)settle, 1, false, 0};
+
+    reply_accepted(out, radio_sweep_start(&sweep, 0));
+}
+
 const cli_command_t cli_radio_commands[] = {
     {"aprs beacon", "", run_aprs_beacon},
     {"aprs position", "", run_aprs_position},
@@ -419,5 +462,6 @@ const cli_command_t cli_radio_commands[] = {
     {"ssb wave", "", run_ssb_wave},
     {"ssb fm", "", run_ssb_fm},
     {"ssb off", "", run_ssb_off},
+    {"spectrum", "", run_spectrum},
     {NULL, NULL, NULL},
 };
