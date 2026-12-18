@@ -113,7 +113,7 @@ static volatile uint8_t cps_channel;
 static volatile bool cps_reply_expected;
 static bt_device_t devices[BT_MAX_DEVICES];
 static int device_count;
-static volatile bool module_seen; // any line received from the module: stops the startup re-handshake retries
+static volatile bool module_seen; // READY or a version reply confirms the module is responding
 
 static bt_config_t config = {
     .magic = BT_CONFIG_MAGIC,
@@ -647,13 +647,19 @@ static uint32_t parse_line(const char *s)
         parse_connection(s, true);
     } else if (!strncmp(s, "DISC", 4) || !strncmp(s, "+DISC", 5)) {
         parse_connection(s, false);
-    } else if (!strncmp(s, "READY", 5)) {
-        module_init_commands();
-        apply_config();
+    } else if (!strcmp(s, "READY") || !strcmp(s, "+READY")) {
+        module_seen = true;
+        apply_config(); // a module reboot loses its volatile settings
         store_event("READY", "");
-    } else if (!strncmp(s, "VER:", 4)) {
-        strncpy(module_version, s + 4, sizeof(module_version) - 1);
+    } else if (!strncmp(s, "VER:", 4) || !strncmp(s, "+VER:", 5)) {
+        const char *version = (s[0] == '+') ? s + 5 : s + 4;
+
+        strncpy(module_version, version, sizeof(module_version) - 1);
         module_version[sizeof(module_version) - 1] = '\0';
+        if (!module_seen) {
+            module_seen = true;
+            apply_config(); // READY may have arrived before uart2_init(); the probe confirms a live module
+        }
     } else if (!strncmp(s, "DNAME:", 6) || !strncmp(s, "+DNAME:", 7)) {
         const char *value = skip_tag(s, "DNAME");
 
@@ -732,7 +738,6 @@ static void rx(uint8_t c)
             line[line_len] = '\0';
             remaining = parse_line(line);
             line_len = 0;
-            module_seen = true; // the module is talking: the startup retries are no longer needed
             if (remaining != 0) {
                 cps_data_len = 0;
                 cps_data_remaining = remaining;
@@ -752,9 +757,8 @@ static void bt_task(void *arg)
 {
     (void)arg;
 
-    // The module sends READY once, right after its own boot, which usually precedes uart2_init(). Missing that
-    // line used to leave the module unconfigured forever (no LENAME/HFDISCOVER: invisible to phones, and the
-    // scan menu had nothing set up). Until the first real line arrives, re-run the handshake every 3 s.
+    // READY can precede uart2_init(). Probe until READY or a version reply confirms the module is online;
+    // an unrelated line (including an error or echo) must not suppress initialization.
     TickType_t next_try = xTaskGetTickCount() + pdMS_TO_TICKS(1000);
 
     for (;;) {
@@ -765,7 +769,7 @@ static void bt_task(void *arg)
         } else {
             if (!module_seen && config.enabled && (xTaskGetTickCount() >= next_try)) {
                 next_try = xTaskGetTickCount() + pdMS_TO_TICKS(3000);
-                apply_config();
+                send("AT+VER?\r\n");
             }
             vTaskDelay(2);
         }
@@ -1146,7 +1150,10 @@ static const ui_custom_t bt_enabled = {.format = bt_enabled_format, .change = bt
 
 static void bt_scan_format(char *buffer, size_t size)
 {
-    snprintf(buffer, size, "%s", bluetooth_scanning() ? text(BT_TEXT_SEARCHING) : text(BT_TEXT_IDLE));
+    const char *status = !config.enabled ? text(TEXT_OFF) : !module_seen ? "模块未响应" :
+                         bluetooth_scanning() ? text(BT_TEXT_SEARCHING) : text(BT_TEXT_IDLE);
+
+    snprintf(buffer, size, "%s", status);
 }
 static void bt_scan_select(void)
 {

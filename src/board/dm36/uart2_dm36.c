@@ -55,7 +55,7 @@ void uart2_init(uint32_t baud)
     UART_DLH(UART2_BASE) = (divisor >> 8) & 0xff;
     UART_LCR(UART2_BASE) &= ~(1 << 7);
     UART_IER(UART2_BASE) = 0x00; // polled; the Bluetooth task calls uart2_read()
-    UART_LCR(UART2_BASE) |= 0x03;                            // 8 bits
+    UART_LCR(UART2_BASE) = 0x03;                             // 8N1; clear stale parity/stop settings
     UART_FCR(UART2_BASE) = (0x01 << 6) | (0x02 << 4) | 0x07; // FIFOs reset and on, rx trigger 1, tx trigger 2
 }
 
