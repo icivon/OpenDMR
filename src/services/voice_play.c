@@ -316,14 +316,15 @@ static void write_block(bool play)
     const int16_t *bx = beep[beep_out % BEEP_BLOCKS];
     uint8_t block[MODEM_BEEP_BLOCK];
 #if BOARD_VOLUME_POT
-    // The volume knob scales received speech only (M17 / NXDN / P25). Key beeps and prompts keep their own volume and
-    // must still be heard at level 0, so they are added after the scaling (2026-11-28)
-    uint8_t vol = modem_rx_volume();
+    // The volume knob scales received speech only (the DM-36's software receivers and software DMR). Key beeps and
+    // prompts keep their own volume and must still be heard at level 0, so they are added after the scaling (2026-11-28).
+    // modem_rx_gain() is the knob's position with its taper, 1 / 256 (100 % unity)
+    const int32_t vol = modem_rx_gain();
 #endif
 
     for (int i = 0; i < BLOCK; i++) {
 #if BOARD_VOLUME_POT
-        int32_t v = (voice ? (x[i] * vol) / 100 : 0) + (b ? bx[i] : 0); // the DM-36's level is a percentage
+        int32_t v = (voice ? (x[i] * vol) / 256 : 0) + (b ? bx[i] : 0);
 #else
         int32_t v = (voice ? x[i] : 0) + (b ? bx[i] : 0);
 #endif

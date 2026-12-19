@@ -227,7 +227,9 @@ extern trx_driver_t trx_dm36;
  *             -> no FD6818 register response means the soft-SPI pins moved.
  *
  *   Cal       src/services/factory_cal.c SEARCH_* / field offsets (not a pin)
- *             -> see docs/dm36-porting.md P1, from the DM-36 flash dump.
+ *             -> confirmed on the DM-36 (2026-12-19, dm36/docs/dm36-stock-firmware-analysis.md 5): the DM-32 search
+ *                finds the stock sector at 0xA2000 and reads real values there (rx_levels 6 / 36, not the 13 / 39
+ *                defaults; TX adjust 113, RX adjust 497), so the offsets stay shared.
  */
 
 #endif

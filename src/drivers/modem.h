@@ -57,6 +57,7 @@ void modem_fm_audio(bool on);                        // the received audio throu
 #if BOARD_VOLUME_POT
 uint8_t modem_rx_volume(void);           // the level the DMR engine must keep when it resets its gain
 void modem_set_rx_volume(uint8_t level); // the knob's level: 0 - 100 (a percentage)
+uint16_t modem_rx_gain(void);            // that level as an amplitude in 1 / 256 (the taper), for the players
 #endif
 void modem_mic_gain(uint8_t gain);                   // GCR_ADCL: the codec's mic gain (DMR's setting, SSB)
 

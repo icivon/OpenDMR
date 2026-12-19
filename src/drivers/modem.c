@@ -200,6 +200,16 @@ void modem_set_rx_volume(uint8_t level)
 {
     rx_volume_level = (uint8_t)(level > 100 ? 100 : level); // the DM-36's level is a percentage
 }
+
+// That level as an amplitude in 1 / 256 of the sample, a square law: 100 % unity, 50 % about -12 dB, 10 % about -39 dB.
+// A linear one only took 6 dB off at half the travel and left the first half of the knob loud (2026-12-19)
+uint16_t modem_rx_gain(void)
+{
+    uint32_t p = rx_volume_level;
+    uint32_t g = ((p * p * 256u) + 5000u) / 10000u;
+
+    return (uint16_t)((p && (g == 0)) ? 1 : g); // any level above 0 still audible, no dead step
+}
 #endif
 
 // The calibrated GCR_DACL code with the board's receive headroom (BOARD_RX_DAC_ATTENUATION_DB). The code is

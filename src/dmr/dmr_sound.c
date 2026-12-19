@@ -189,6 +189,12 @@ static bool RAM_CODE refill(void)
             agc_gain = (AGC_CLIP * AGC_GAIN_ONE) / top;
         }
     }
+#if BOARD_VOLUME_POT
+    // The knob, once a buffer: the level with its taper (modem_rx_gain(), 1 / 256, 100 % unity). After the AGC and
+    // outside its branch: inside it the knob did nothing on a radio whose Rx AGC is Off (the default), the decoded PCM
+    // going out as it came (2026-12-19)
+    const int32_t volume_gain = modem_rx_gain();
+#endif
     for (int i = 0; i < WAV_BUFFER_SIZE; i += 2) {
         int32_t sample = (int16_t)(buffer[i] | (buffer[i + 1] << 8));
         int32_t magnitude = (sample < 0) ? -sample : sample;
@@ -198,13 +204,13 @@ static bool RAM_CODE refill(void)
         }
         if (agc != 0) {
             sample = (sample * agc_gain) / AGC_GAIN_ONE;
-#if BOARD_VOLUME_POT
-            // The volume knob, applied to the decoded PCM as well: the DAC gain alone was not enough on this board, the
-            // digital modes stayed loud with the knob at minimum (2026-11-28). 100 % is unity (1 % steps)
-            sample = (sample * (int32_t)modem_rx_volume()) / 100;
-#endif
-            sample = (sample > 32767) ? 32767 : ((sample < -32768) ? -32768 : sample);
         }
+#if BOARD_VOLUME_POT
+        // The volume knob, applied to the decoded PCM as well: the DAC gain alone was not enough on this board, the
+        // digital modes stayed loud with the knob at minimum (2026-11-28)
+        sample = (sample * volume_gain) / 256;
+#endif
+        sample = (sample > 32767) ? 32767 : ((sample < -32768) ? -32768 : sample);
         *(SOUNDBUFRX + i) = (uint8_t)sample;
         *(SOUNDBUFRX + i + 1) = (uint8_t)((uint16_t)sample >> 8);
     }
