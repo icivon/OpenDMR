@@ -329,6 +329,8 @@ trx_driver_t trx_dm36 = {
     .set_volume = set_volume,
     .set_demod = set_demod,
     .set_bandwidth = set_bandwidth,
+    .am_gain_reset = fd68xx_am_gain_reset,
+    .am_gain_step = fd68xx_am_gain_step,
 
     .idle = idle,
     .set_band = set_band,
