@@ -12,7 +12,7 @@
               的访问点，打印 VMA + 反汇编上下文，供人工提取原厂真实初值。
   3. diff   —— 读一个已提取的 dump 文件（"ADDR=value" 每行，如 fda/fdcdiff 的格式），与 board 值逐项对比。
 
-用法（参照 docs/dm36-stock-firmware-analysis.md §1.1）：
+用法：
   py tools/debug/dm36_pinmux_diff.py board
   py tools/debug/dm36_pinmux_diff.py scan [--bin <原厂.bin>] [--context 6]
   py tools/debug/dm36_pinmux_diff.py diff <dump.txt>
@@ -138,7 +138,7 @@ def disassemble(bin_path, dis_path=None):
     if not os.path.exists(OBJDUMP):
         sys.exit('找不到 objdump：%s' % OBJDUMP)
     if not os.path.exists(bin_path):
-        sys.exit('找不到原厂固件：%s\n（默认路径来自 stock-firmware-analysis.md，可用 --bin 覆盖）' % bin_path)
+        sys.exit('找不到原厂固件：%s\n（默认路径是 Windows 桌面上的原厂镜像拷贝，可用 --bin 覆盖）' % bin_path)
     cmd = [OBJDUMP, '-D', '-b', 'binary', '-m', 'csky', '--adjust-vma=0x%x' % VMA, bin_path]
     r = subprocess.run(cmd, capture_output=True)
     if r.returncode != 0:
@@ -178,7 +178,7 @@ def cmd_scan(bin_path, context):
     if not seen:
         print('（未找到任何访问点：检查 --bin 路径，或 objdump 输出的地址格式）')
     print('\n提示：人工阅读上面上下文，识别对寄存器的写入立即数（movi/lrw + stw，或读-改-写 and/or）。'
-          '注意 16 位半字交换与 lsli 移位（stock-firmware-analysis.md §1.1/1.2）。')
+          '注意 16 位半字交换与 lsli 移位。')
 
 
 def read_dump(path):

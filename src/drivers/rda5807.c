@@ -147,8 +147,8 @@ static uint8_t i2c_read_byte(bool ack)
  * DM-36: the stock firmware addresses this RDA5807A at 0x10 (write 0x20 / read 0x21) in sequential mode, not at the
  * random-access address 0x11 the DM-32 driver inherited. Verified against the stock NRFB.026 firmware: at VMA
  * 0x3067be2 the write routine passes 0x20, at 0x3067c6e the read routine passes 0x21, and a sequential write starts
- * at register 0x02 (docs/dm36/docs/dm36-fm-radio-troubleshooting.md §4.3). The random-access address gets no answer
- * on this board, so fm_broadcast_start()'s chip-id check fails and the receiver is never powered up.
+ * at register 0x02. The random-access address gets no answer on this board, so fm_broadcast_start()'s chip-id
+ * check fails and the receiver is never powered up.
  *
  * Sequential access has no register-number byte: a write from 0x02 updates consecutive registers, a read always
  * starts at 0x0A (STATUS, RSSI, RDS A-D). Write only through the requested register. Keep the preceding words

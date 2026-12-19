@@ -4,8 +4,8 @@
 """Diagnose why the DM-36 side buttons SK1 / SK2 do nothing.
 
 Commit 297b1d5 measured only the matrix keys (menu, back, *, 0, up, down).
-SK1 / SK2 were never measured: the checklist in dm36/docs/dm36-porting.md still has
-"SK1 / SK2 real GPIO (DM32 = 51 / 52)" unchecked. Meanwhile the stock firmware
+SK1 / SK2 were never measured: the old checklist still had
+"SK1 / SK2 real GPIO (DM32 = 51 / 52)" unchecked (since measured: 37 / 41). Meanwhile the stock firmware
 has no separate side-button read at all: its only key detector (0x30124c4)
 drives the keypad rows low first (0x3011cc8), then samples the columns. So on
 the DM-36 the side buttons may be matrix positions or different GPIOs, not

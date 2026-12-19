@@ -5,8 +5,7 @@
  *
  * OpenDMR, driver: the DM-36's FD6818B transceiver (BK4829, ID 0x4829) on the upstream transceiver driver
  * layer (drivers/trx_driver.h, drivers/trx_fd68xx.h): the register values from the DM-36 stock firmware
- * (DM36.NRFB.01.026, the writes listed in docs/dm36-stock-fd6818-writes.md), the flows as the FD6818B's
- * (drivers/trx_fd6818b.c).
+ * (DM36.NRFB.01.026), the flows as the FD6818B's (drivers/trx_fd6818b.c).
  *
  * The chip is an FD6818B (BK4829), not the FD6818 (BK4819) of the DM-32: the FD6818's band registers (0x1A)
  * and its control flow don't apply to it. The chip picks its band itself (0x40 = 0x34F0, the power on

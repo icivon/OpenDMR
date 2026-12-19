@@ -193,7 +193,7 @@ cd src
 make BOARD=dm36
 ```
 
-Makefile 默认使用 `csky-elfabiv2-` 前缀；Windows Git Bash 工具链目录和 PATH 配置见 [dm36-porting.md](./dm36-porting.md#21-构建)。生成 `build/opendmr_dm36_BFUV32.bin`（文件名沿用旧习惯，但内容已是 `BFUV36-V1` 头）。
+Makefile 默认使用 `csky-elfabiv2-` 前缀。生成 `build/opendmr_dm36_BFUV32.bin`（文件名沿用旧习惯，但内容已是 `BFUV36-V1` 头）。
 
 **隔离边界（已验证）**：
 

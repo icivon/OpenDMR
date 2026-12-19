@@ -13,8 +13,6 @@
  * fill in once the radio is on the bench. Keeping them here (instead of in the
  * shared sources) means the DM-32 build is untouched and upstream merges stay
  * clean.
- *
- * How to measure, see docs/dm36-porting.md P3.
  */
 
 #ifndef BOARD_DM36_H
@@ -40,7 +38,7 @@
  * 47 both to 0), whereas the DM-32-derived init here drives it to 1 - the other level.
  *
  * If a mode still has no audio with this, remove the define: the pin itself is then the
- * wrong one and has to be measured on the board (docs/dm36-porting.md 1.1, item 4/6).
+ * wrong one and has to be measured on the board.
  */
 #define BOARD_MIC_MUT_INVERTED 1
 
@@ -156,7 +154,7 @@ static inline int dm36_key_index(int index)
  *   SK1 = pin 37 (0x25), SK2 = pin 41 (0x29).
  * They are NOT keypad columns here (the columns are pins 49-52), so read them
  * directly instead of through the DM-32 column offset. PTT stays at pin 43:
- * the stock firmware analysis initializes 43, see docs/dm36-stock-firmware-analysis.md.
+ * the stock firmware initializes 43.
  */
 #undef  BOARD_PIN_SK1
 #define BOARD_PIN_SK1         37
@@ -166,7 +164,9 @@ static inline int dm36_key_index(int index)
 /* ---------------- model identity ---------------- */
 #undef  BOARD_NAME
 #define BOARD_NAME            "DM-36"
-// TODO(DM36): the CPS radio type reported by the stock firmware; 11 is DM-32.
+// TODO(DM36): the CPS radio type reported by the stock firmware; 11 is DM-32. A sweep of the stock
+// firmware found no value that maps directly to BOARD_CPS_RADIO_TYPE, so this cannot be closed by static
+// analysis: keep 11 until the CPS software's model readout on the DM-36 gives the right number.
 //#undef  BOARD_CPS_RADIO_TYPE
 //#define BOARD_CPS_RADIO_TYPE  11
 
@@ -175,10 +175,10 @@ static inline int dm36_key_index(int index)
 #define BOARD_HAS_GPS         0
 
 /* ---------------- the transceiver chip ----------------
- * The DM-36's RF is an FD6818B (BK4829) with its own register values (the DM-36 stock firmware's, see
- * docs/dm36-stock-fd6818-writes.md). Its driver is board/dm36/trx_dm36.c, on the upstream transceiver driver
- * layer (drivers/trx_driver.h): upstream's driver list (drivers/trx.c) is replaced by it, so the DM-36 always
- * uses its own values, whatever the chip's ID reads (the stock firmware never reads the ID either). */
+ * The DM-36's RF is an FD6818B (BK4829) with its own register values (the DM-36 stock firmware's). Its driver is
+ * board/dm36/trx_dm36.c, on the upstream transceiver driver layer (drivers/trx_driver.h): upstream's driver list
+ * (drivers/trx.c) is replaced by it, so the DM-36 always uses its own values, whatever the chip's ID reads (the
+ * stock firmware never reads the ID either). */
 extern trx_driver_t trx_dm36;
 #define BOARD_TRX_DRIVER (&trx_dm36)
 
@@ -200,8 +200,8 @@ extern trx_driver_t trx_dm36;
 
 /* The path settle and the amplifier stop margins, measured on the bench like BOARD_AMP_START_MS. The DM-36's
  * switch and amplifier settle slower (the 120 ms start is the evidence): until measured, give them one step up
- * from the DM-32's 10 / 20 ms to take the edge off the beep's first and last clicks (docs/dm36-porting.md 4.1,
- * the remaining 开头爆音). Re-measure and tune down if the beep's edges are clean with less. */
+ * from the DM-32's 10 / 20 ms to take the edge off the beep's first and last clicks (the remaining 开头爆音).
+ * Re-measure and tune down if the beep's edges are clean with less. */
 #define BOARD_PATH_SETTLE_MS    20
 #define BOARD_AMP_STOP_MS       40
 
@@ -217,17 +217,25 @@ extern trx_driver_t trx_dm36;
  *
  *   Keypad    BOARD_PIN_KEY_1/3/4, BOARD_PIN_PTT
  *             -> rows/columns/mask were recovered from the stock scanner above;
- *                the side-button GPIO assignment is still handled separately.
+ *                SK1/SK2 are pins 37/41 above; the number keys still report the
+ *                same matrix position (see dm36_key_index()).
  *
  *   Mux       BOARD_IO_DIPLEX0/1/2, BOARD_GPIO?_DDR/DR, BOARD_IOMGR_REN?
  *             -> copied verbatim from the DM-32 stock GPIO_Init(); recheck if
- *                the keypad rows are no longer LCD_DB0-DB4.
+ *                the keypad rows are no longer LCD_DB0-DB4. Checked against the
+ *                stock NRFB.026 disassembly (2026-12-19): the stock never writes
+ *                IO_DIPLEX0 bits 25/26/29 (its only IO_DIPLEX0 writes are the
+ *                UART2 clear of bits 13-16 and bits 5-8), and its FM set-up
+ *                (0x301057c) only sets IO_DIPLEX1 bits 21/22 (already 1 in the
+ *                inherited 0xFFFFFE07) and drives pads 29 high, 25 and 26 low as
+ *                outputs (0x30101f4 sets DDR + level). The inherited mux for
+ *                PTA25/26/29 therefore matches the stock use.
  *
  *   RF        BOARD_PIN_FD6818_SCL/SDA/SCN, BOARD_PIN_PA_* / BOARD_PIN_LNA_*
  *             -> no FD6818 register response means the soft-SPI pins moved.
  *
  *   Cal       src/services/factory_cal.c SEARCH_* / field offsets (not a pin)
- *             -> confirmed on the DM-36 (2026-12-19, dm36/docs/dm36-stock-firmware-analysis.md 5): the DM-32 search
+ *             -> confirmed on the DM-36 (2026-12-19, against the stock 0xA2000 sector): the DM-32 search
  *                finds the stock sector at 0xA2000 and reads real values there (rx_levels 6 / 36, not the 13 / 39
  *                defaults; TX adjust 113, RX adjust 497), so the offsets stay shared.
  */
