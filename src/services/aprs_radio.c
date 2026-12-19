@@ -79,6 +79,10 @@ static aprs_demod demod OVERLAY_BSS;
 // still settling), left a band's noise taken for sound, a noise loud and "running water" for seconds (#394)
 #define NR_FAST_FRAMES 150 // 0.6 s
 #define NR_FAST_RISE   5   // 1/2^5 a frame: ~33 dB a second
+// The first frames after a start are near silence (the path settling): a noise taken from them was ~65 dB low, the
+// fast rise took back only 20 dB of it, and the noise went through unreduced for ~11 s, then 15 dB quieter at once
+// (#394, measured 2026-12-17). Each band's noise is its smoothed power once the path has settled, then followed
+#define NR_SETTLE_FRAMES 25 // 100 ms
 
 volatile uint8_t aprs_radio_denoise = 1;      // 0: never through the CPU (tests; the option is Sound options')
 volatile uint16_t aprs_radio_nr_floor = 5827; // the least gain of a band, Q15: -15 dB (32767: no reduction)
@@ -229,7 +233,9 @@ static uint16_t band_gain(int k, int64_t power)
         pl.snr[k] = 256;
     }
     *sm += (power - *sm) >> 2;
-    if (*sm < *no) {
+    if (pl.frames == NR_SETTLE_FRAMES) {
+        *no = *sm;
+    } else if (*sm < *no) {
         *no = *sm;
     } else {
         *no += (*no >> ((pl.frames < NR_FAST_FRAMES) ? NR_FAST_RISE : aprs_radio_nr_rise)) + 1;

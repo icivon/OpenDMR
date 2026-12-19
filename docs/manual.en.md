@@ -110,7 +110,7 @@ Colours mean something: green = receive, red = transmit, the highlight colour = 
 (low battery, scan, timeout near). The colours themselves come from the theme (Display options → Theme); the
 screenshots here are in Deep sea.
 
-The low battery warning starts at 6.7 V (it clears at 6.9 V), before the battery runs out: a "LOW BATTERY !!!"
+The battery percentage follows a Li-ion battery's discharge curve (8.4 V 100 %, 7.6 V 40 %, 7.2 V 5 %, 6.8 V 0 %). The low battery warning starts at 7.2 V (it clears at 7.4 V), before the battery runs out: a "LOW BATTERY !!!"
 notice and a beep every 2 minutes.
 
 ---

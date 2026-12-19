@@ -48,10 +48,19 @@
 #define SETTLE_MS         1500
 #define TX_HOLD_S         3 // samples skipped after a transmission: the voltage sags under the PA and comes back
 #define SHOWN_BAND        90 // 9 mV, half of 1 %: the percentage follows the average past this, not its noise
-#define FULL_X10          82 // 8.2 V
-#define EMPTY_X10         64 // 6.4 V: 0 % below this
-#define LOW_X10           67 // shown as 6.7 V (below 6.75 V, ~19 %): the warning state, before the battery runs out
-#define LOW_CLEAR_X10     69 // 6.9 V: the warning clears (hysteresis)
+#define LOW_X10           72 // shown as 7.2 V (below 7.25 V, ~7 %): the warning state, before the battery runs out
+#define LOW_CLEAR_X10     74 // 7.4 V: the warning clears (hysteresis)
+
+// The percentage from the voltage: a 2S Li-ion's discharge curve (a cell's common resting voltages x 2), between its
+// points a straight line. A straight line from 6.4 to 8.2 V read 56 % where such a battery has ~15 % left and 30 %
+// where the radio switched off under the PA (#588, #595); 0 % at 3.4 V a cell leaves room for that sag
+static const struct {
+    uint16_t mv;
+    uint8_t percent;
+} CURVE[] = {
+    {8400, 100}, {8200, 90}, {8000, 79}, {7800, 62}, {7700, 52}, {7600, 40},
+    {7500, 27},  {7400, 15}, {7300, 8},  {7200, 5},  {7000, 2},  {6800, 0},
+};
 
 static volatile int32_t average_x10_x1000 = 0; // the average x 1000: no float in the interrupt, no truncation
 static volatile int32_t shown_x10_x1000 = 0;   // the average as the percentage shows it (SHOWN_BAND)
@@ -128,9 +137,23 @@ int battery_voltage_x10(void)
 
 int battery_percent(void)
 {
-    int percent = (int)(((shown_x10_x1000 / 10) - (EMPTY_X10 * 100)) / (FULL_X10 - EMPTY_X10));
+    int mv = (int)(shown_x10_x1000 / 10);
+    int last = (int)(sizeof(CURVE) / sizeof(CURVE[0])) - 1;
 
-    return (percent < 0) ? 0 : ((percent > 100) ? 100 : percent);
+    if (mv >= CURVE[0].mv) {
+        return 100;
+    }
+    if (mv <= CURVE[last].mv) {
+        return 0;
+    }
+    int i = 1;
+    while (mv < CURVE[i].mv) {
+        i++;
+    }
+    // between CURVE[i] (below) and CURVE[i - 1] (above), rounded
+    int span = CURVE[i - 1].mv - CURVE[i].mv;
+    int rise = CURVE[i - 1].percent - CURVE[i].percent;
+    return CURVE[i].percent + ((((mv - CURVE[i].mv) * rise) + (span / 2)) / span);
 }
 
 bool battery_is_low(void)

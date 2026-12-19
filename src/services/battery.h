@@ -33,7 +33,7 @@
 
 void battery_sample_1s(void);  // from the 1 ms interrupt (systime.c), once a second
 int battery_voltage_x10(void); // averaged, 0.1 V units (82: 8.2 V)
-int battery_percent(void);     // 0 - 100 between 6.4 V and 8.2 V
+int battery_percent(void);     // 0 - 100: a 2S Li-ion's curve, 0 % at 6.8 V, 100 % at 8.4 V
 bool battery_is_low(void);
 
 #define BATTERY_HISTORY_MAX 128 // samples, one each 40 s
