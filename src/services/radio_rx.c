@@ -1134,6 +1134,13 @@ void squelch_check(void)
     noise_raw = noise;
     add_sample(signal);
 
+    // The FM broadcast receiver owns the speaker: while it plays, the channel's squelch must not touch the audio
+    // path (trx_af_out / modem_fm_audio / audio_amp) - otherwise closing it on the (unused) channel silences the
+    // station too, so the station's voice disappears once the squelch is on.
+    if (rs.broadcast_needs_amp || audio_sw_broadcast) {
+        return;
+    }
+
     if (by_noise) {
         // a few readings in a row (interference dips the noise for one, a loud word lifts it), at once when it jumps
         // far over (the carrier gone); held open (SQUELCH_OPEN) over any noise
