@@ -39,6 +39,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "board.h"
 #include "widgets.h"
 #include "text.h"
 #include "fonts.h"
@@ -228,8 +229,12 @@ static bool handle(const ui_event_t *ev)
     }
     if ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) {
         if ((ev->key == UI_KEY_LEFT) || (ev->key == UI_KEY_RIGHT) || (ev->key == UI_KEY_UP) ||
-            (ev->key == UI_KEY_DOWN)) {
-            select_index(move(index, count, ev->key));
+            (ev->key == UI_KEY_DOWN) || BOARD_IS_EXTRA_VALUE_CHANGE_KEY(ev->key)) {
+            uint8_t direction = BOARD_IS_EXTRA_VALUE_CHANGE_KEY(ev->key)
+                                    ? ((BOARD_EXTRA_VALUE_CHANGE_STEP(ev->key) > 0) ? UI_KEY_RIGHT : UI_KEY_LEFT)
+                                    : ev->key;
+
+            select_index(move(index, count, direction));
             return true;
         }
         if ((ev->key == UI_KEY_GREEN) && (ev->type == UI_EVENT_KEY_PRESS) && !card) {

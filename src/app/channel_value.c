@@ -36,6 +36,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include "board.h"
 #include "widgets.h"
 #include "draw.h"
 #include "fonts.h"
@@ -103,8 +104,11 @@ static bool handle(const ui_event_t *ev)
         return true;
     }
     if ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_REPEAT)) {
-        if ((ev->key == UI_KEY_LEFT) || (ev->key == UI_KEY_RIGHT)) {
-            channel_details_change(item(), (ev->key == UI_KEY_RIGHT) ? 1 : -1);
+        if ((ev->key == UI_KEY_LEFT) || (ev->key == UI_KEY_RIGHT) || BOARD_IS_EXTRA_VALUE_CHANGE_KEY(ev->key)) {
+            int direction = BOARD_IS_EXTRA_VALUE_CHANGE_KEY(ev->key) ? BOARD_EXTRA_VALUE_CHANGE_STEP(ev->key)
+                                                                      : ((ev->key == UI_KEY_RIGHT) ? 1 : -1);
+
+            channel_details_change(item(), direction);
             return true;
         }
         if ((ev->key == UI_KEY_GREEN) && (ev->type == UI_EVENT_KEY_PRESS)) { // kept
