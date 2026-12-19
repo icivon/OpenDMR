@@ -185,7 +185,12 @@ void vocoderEncodeFrame(const int16_t *pcm, uint8_t *out9)
         enc_logged = 0;
     }
     uint32_t t0 = systime_get_us();
-    ambe_enc_frame(&encoder, pcm, out9);
+    if (!ambe_enc_frame(&encoder, pcm, out9)) {
+        // The encoder's first frame (it looks a frame ahead) writes nothing: the callers send out9 as it is, which
+        // was a frame of the last transmission (#597). AMBE+2 silence instead
+        static const uint8_t silence[9] = {0xB9, 0xE8, 0x81, 0x52, 0x61, 0x73, 0x00, 0x2A, 0x6B};
+        memcpy(out9, silence, 9);
+    }
     if (enc_logged < 12) {
         enc_logged++;
         p25_ev_log(39, (uint16_t)((systime_get_us() - t0) / 100)); // the delay log: a frame encoded (0.1 ms)
