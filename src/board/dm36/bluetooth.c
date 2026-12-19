@@ -615,7 +615,9 @@ static void post_ptt_key(bool down)
 
 static void module_init_commands(void)
 {
-    sendf("AT+AGHF=%u\r\n", (unsigned)config.audio_role);
+    // AT+AGHF is not part of the re-applied init: the ET25SE answers OK and then restarts itself (+READY) to
+    // switch the audio role, and re-running it on every READY would keep the module in a reset loop.
+    // The role is only sent when it actually changes (bluetooth_set_audio_role()).
     send("AT+VER?\r\n");
     send("AT+DNAME?\r\n");
     sendf("AT+HFMICGAIN=%u\r\n", (unsigned)config.hf_mic_gain);
@@ -626,6 +628,15 @@ static void module_init_commands(void)
 
 static void apply_config(void)
 {
+    static bool role_synced; // AT+AGHF is sent once per boot: READY re-applies only the rest (AGHF restarts the module)
+
+    if (!role_synced && module_seen) {
+        role_synced = true;
+        // The module keeps its audio role across its own restarts, so a role left over from a test (or one changed
+        // elsewhere) would mismatch the config: set it once at boot. The module answers OK and restarts (+READY
+        // re-applies the settings below).
+        sendf("AT+AGHF=%u\r\n", (unsigned)config.audio_role);
+    }
     if (!config.enabled) {
         bluetooth_audio(false);
         send("AT+AUTOCONN=0\r\n");
@@ -771,7 +782,9 @@ static void bt_task(void *arg)
                 next_try = xTaskGetTickCount() + pdMS_TO_TICKS(3000);
                 send("AT+VER?\r\n");
             }
-            vTaskDelay(2);
+            // 1 tick (1 ms): at 115200 a 2 ms sleep can collect ~23 bytes and overflow the RX FIFO when the
+            // module sends several lines back to back (burst replies, +SCAN results, +CONN), which cut them.
+            vTaskDelay(1);
         }
     }
 }
@@ -892,7 +905,7 @@ void bluetooth_set_audio_role(uint8_t role)
     if (next == config.audio_role) return;
     config.audio_role = next;
     config_save();
-    sendf("AT+AGHF=%u\r\n", (unsigned)next);
+    sendf("AT+AGHF=%u\r\n", (unsigned)next); // OK, then the module restarts (+READY re-applies the rest)
     bluetooth_audio(link_up);
     ui_redraw();
 }
@@ -926,18 +939,14 @@ void bluetooth_audio(bool on)
     bool spk = enable && ag && config.spk_with_local;
     bool mic = enable && ag && config.mic_bt_only;
     bool audio = enable && ag && (spk || mic);
-    char role_cmd[24];
 
-    snprintf(role_cmd, sizeof(role_cmd), "AT+AGHF=%u\r\n", (unsigned)config.audio_role);
     if (uart2_mutex == NULL) {
-        send_raw(role_cmd);
         send_raw(spk ? "AT+SPKEN=1\r\n" : "AT+SPKEN=0\r\n");
         send_raw(mic ? "AT+MICEN=1\r\n" : "AT+MICEN=0\r\n");
         send_raw(audio ? "AT+AUDIO=1\r\n" : "AT+AUDIO=0\r\n");
         return;
     }
     xSemaphoreTake(uart2_mutex, portMAX_DELAY);
-    send_raw(role_cmd);
     send_raw(spk ? "AT+SPKEN=1\r\n" : "AT+SPKEN=0\r\n");
     send_raw(mic ? "AT+MICEN=1\r\n" : "AT+MICEN=0\r\n");
     send_raw(audio ? "AT+AUDIO=1\r\n" : "AT+AUDIO=0\r\n");
