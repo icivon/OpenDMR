@@ -261,6 +261,14 @@ static void transmit_prepare(void)
     trx_spi_write(0x37, REG_37);
 }
 
+// FM transmit: 0x40 = 0x3480 + the factory deviation byte, as the FD6818B (trx_fd6818b.c); the fixed 0x34EA of
+// transmit_prepare() is this with the radios here at UHF. VHF/any non-zero deviation would otherwise leave the
+// driver's fm_tx_cal NULL and hang the radio task (a black screen / watchdog reset on transmit).
+static void fm_tx_cal(uint8_t deviation)
+{
+    trx_spi_write(0x40, (uint16_t)(0x3480 + deviation));
+}
+
 static void tx_on(void)
 {
     trx_spi_write(0x50, REG_50_TX_ON);
@@ -338,6 +346,7 @@ trx_driver_t trx_dm36 = {
     .rx_on = rx_on,
     .tune = fd68xx_tune, // CONTROL_STEP only from idle (control_on()); tune doesn't go through idle
     .transmit_prepare = transmit_prepare,
+    .fm_tx_cal = fm_tx_cal,
     .tx_on = tx_on,
     .set_mic_gain = set_mic_gain,
 
