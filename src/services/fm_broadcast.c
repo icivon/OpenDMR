@@ -317,11 +317,45 @@ void fm_broadcast_mute(bool mute)
 #if BOARD_VOLUME_POT
 void fm_broadcast_set_volume(uint8_t percent)
 {
+#if defined(BOARD_DM36)
+    // The RDA5807 has only a 4-bit volume (0-15). A linear percent map left the low/middle of the knob at
+    // level 1-2 (barely audible, unlike the analog receive path's wide 0x48 gain). A square-root curve lifts the
+    // low and middle of the knob (10% -> 5, 5% -> 3) while 100% stays at the chip's maximum 15.
+    uint8_t level;
+
+    if (percent == 0) {
+        level = 0;
+    } else if (percent >= 100) {
+        level = 15;
+    } else {
+        uint32_t x = (uint32_t)percent * 100u;
+        uint32_t r = 0;
+        uint32_t b = 1u << 14;
+
+        while (b > x) {
+            b >>= 2;
+        }
+        while (b) {
+            if (x >= r + b) {
+                x -= r + b;
+                r = (r >> 1) + b;
+            } else {
+                r >>= 1;
+            }
+            b >>= 2;
+        }
+        level = (uint8_t)(((r * 15u) + 50u) / 100u);
+        if (level > 15) {
+            level = 15;
+        }
+    }
+#else
     uint8_t level = (uint8_t)((((uint16_t)percent * 15u) + 50u) / 100u);
 
     if (level > 15) {
         level = 15;
     }
+#endif
     volume_mute = (level == 0); // the chip's minimum setting is still audible; treat that quantized range as mute
     uint16_t next = VOLUME_BASE | level;
 
@@ -356,6 +390,13 @@ bool fm_broadcast_start(uint16_t start_frequency)
     if (!chip_write(REG_CTRL, CTRL_SOFT_RESET) || !chip_write(REG_CTRL, ctrl())) {
         goto fail;
     }
+#if defined(BOARD_DM36)
+    // Full 0x02-0x07 init as the stock firmware (rda5807.c carries 0x06=0x4000, 0x07=0x56C6): the RDA5807A needs
+    // the 0x06/0x07 words this driver used to leave out, or a tune never takes effect (registers read back 0).
+    if (!chip_write(0x07, 0x56C6)) {
+        goto fail;
+    }
+#endif
     chip_wait_crystal();
     seeking = false;
     if (!chip_write(REG_VOLUME, FM_VOLUME_WORD) || !tune(start_frequency)) {

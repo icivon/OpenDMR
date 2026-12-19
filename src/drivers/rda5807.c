@@ -155,7 +155,7 @@ static uint8_t i2c_read_byte(bool ack)
  * in a shadow, without one-shot commands: a volume change must not start another tune.
  */
 #define SEQ_WRITE_FIRST 0x02
-#define SEQ_WRITE_LAST  0x05
+#define SEQ_WRITE_LAST  0x07
 #define SEQ_READ_FIRST  0x0A
 #define SEQ_READ_LAST   0x0F
 #define SEQ_SOFT_RESET  0x0002
@@ -168,9 +168,16 @@ static uint8_t i2c_read_byte(bool ack)
  * the tuner stop answering on the bus (the probe then reports an error and there is no audio).
  */
 #define SEQ_REG_GPIO_VALUE 0x0E00
+// The stock DM-36 firmware's first init block (extracted from C7000_DM36_NRFB_026 here): 0x02-0x07 =
+// C001 001A 0400 86AF 4000 56C6. 0x06/0x07 were never written by this driver; the RDA5807A needs them, otherwise the
+// chip answers on I2C but its registers read back 0 and a tune never takes effect (no station, only noise).
+#define SEQ_REG_06_VALUE 0x4000
+#define SEQ_REG_07_VALUE 0x56C6
 
 static uint16_t seq_regs[SEQ_WRITE_LAST + 1] = {
     [0x04] = SEQ_REG_GPIO_VALUE,
+    [0x06] = SEQ_REG_06_VALUE,
+    [0x07] = SEQ_REG_07_VALUE,
 };
 
 bool rda5807_write(uint8_t reg, uint16_t value)
