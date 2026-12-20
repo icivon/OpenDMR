@@ -43,7 +43,9 @@
 #include "battery.h"
 #include "radio.h"
 
-#define ADC_PER_VOLT_X100 82 // ADC counts per 0.1 V on the DM-32, x 10 (8.2)
+// ADC counts per volt, from the board: 82 on the DM-32, 104 on the DM-36 (measured there, board_dm36.h). One count
+// is 1 / that many volts, so a board with the wrong figure is off by a constant factor, not by an offset.
+#define ADC_PER_VOLT_X100 BOARD_ADC_PER_VOLT_X100
 #define AVERAGE_DIV       20 // smoothing: about 20 s (was 1000, ~17 min: the low state came too late)
 #define SETTLE_MS         1500
 #define TX_HOLD_S         3 // samples skipped after a transmission: the voltage sags under the PA and comes back

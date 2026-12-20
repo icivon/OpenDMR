@@ -86,7 +86,7 @@ typedef struct {
     uint8_t vox_tail_units; // 500 ms units
     uint8_t audio_prompt_mode;
     int8_t temperature_calibration; // 0.5 C units
-    uint8_t battery_calibration;    // 0.01 V units, lower 4 bits
+    uint8_t battery_calibration;    // 0.1 V units, lower 4 bits, 5 is none (general_options.c)
     uint8_t squelch_defaults[SETTINGS_SQUELCH_BANDS];
     uint8_t eco_level;
     uint8_t apo; // 30 minute units

@@ -83,6 +83,16 @@
 /* Calibrated mechanical minimum (reads 5-8); scale the remaining travel from true mute to 100%. */
 #define BOARD_VOLUME_ZERO_RAW 8
 
+/* ---------------- battery (services/battery.c) ----------------
+ * ADC channel 2. Measured 2026-12-20 with a meter on the pack: 816 counts at 7.81 V, so 104 counts per volt
+ * (dm36/tools/debug/dm36_battwatch.py). The DM-32's 82, inherited until then, read 9.9 V on the same pack; the
+ * divider here is the shallower one. One count is 9.6 mV, and the 4 counts between 104 and the measured 104.5 are
+ * 40 mV, under the 0.1 V the display shows.
+ * The pack is a 2S 2500 mAh Li-ion (8.4 V full, 7.4 V nominal): the discharge curve and the 7.2 V warning in
+ * battery.c describe it as they are, so only the coefficient differs from the DM-32. */
+#undef  BOARD_ADC_PER_VOLT_X100
+#define BOARD_ADC_PER_VOLT_X100 104
+
 /* The audio switch (0x2F, GPIOB bit 15) is inverted on this board against the DM-32: low is the FD6818's AF output
  * (analog FM, the broadcast receiver's external audio node), high is the baseband (the digital modes' PCM and the
  * beeps). Measured 2026-11-28: held low in every mode (the DM-32 value) the boot melody and every key beep went to the
