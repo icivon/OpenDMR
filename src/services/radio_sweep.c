@@ -185,7 +185,7 @@ static bool candidate(uint8_t signal, uint32_t frequency)
         floor_q4 = (uint16_t)(signal * 16);
         return false;
     }
-    if ((threshold != 0) && (((int)signal - ((radio_band_of(frequency) == 2) ? 167 : 177)) < threshold)) {
+    if ((threshold != 0) && (((int)signal - radio_rssi_offset(frequency)) < threshold)) {
         return false;
     }
     return (signal * 16) >= (floor_q4 + (SIGNAL_RISE * 16));

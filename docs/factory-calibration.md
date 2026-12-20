@@ -131,7 +131,7 @@
 | 项 | 本固件 | 不用的原因 |
 |---|---|---|
 | SQ9 / SQ1 Open | 静噪按固定刻度（`radio.c` `squelch_level()`） | 不知道原厂和哪个读数比；窄带 400 的 SQ9（17 ~ 21）比 SQ1（19 ~ 23）还低，不合理 |
-| RSSI 1 / 4 | 按 FD6818 手册换算（`radio.c` `radio_signal_dbm()`：0x67/2 - 160） | 手册值只到芯片脚；DM-36 前端增益尚未用信号源实测，暂借 DM-32 的 VHF 17 dB / UHF 7 dB 余量 |
+| RSSI 1 / 4 | 按 FD6818 手册换算（`radio.c` `radio_signal_dbm()`：0x67/2 - 160） | 手册值只到芯片脚；DM-36 直接用 160（2026-12-20 用 439.150 中继台实测 raw 91~93 → -69~-67 dBm / S9+4~+7），DM-32 仍保留 UHF 167 / VHF 177（`board.h` `BOARD_RSSI_DBM_OFFSET_*`，DM-36 在 `board_dm36.h` 覆盖为 160） |
 | Low Volt、Battery Adjust | 自己的低电报警和「电池校准」 | 不需要 |
 | 频段上下限 | 自己的频段表 | 不需要 |
 

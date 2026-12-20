@@ -147,6 +147,13 @@ int radio_band_of(uint32_t frequency)
     return (frequency >= UHF_FROM) ? 2 : ((frequency >= B220_FROM) ? 1 : 0);
 }
 
+// FD6818 RSSI register 0x67 (raw = register >> 1, 1 dB a count) to dBm at the antenna. The chip's own scale is
+// raw - 160 (programming guide); the board's offset allows for the gain of the front end ahead of it.
+int radio_rssi_offset(uint32_t frequency)
+{
+    return (frequency >= UHF_FROM) ? BOARD_RSSI_DBM_OFFSET_UHF : BOARD_RSSI_DBM_OFFSET_VHF;
+}
+
 // The noise level a squelch setting opens under (trxCheckAnalogSquelch()); level 1 (0 %): open whatever the noise, as
 // on most radios (the noise reading is 8 bits, so it never reaches the level and the hysteresis over it).
 // Measured on the FD6818 (#473, HackRF): no signal 60-70, then about 1 a dB lower as a signal rises; a strong carrier
@@ -196,7 +203,7 @@ static int rssi_squelch_level(void)
     if (level <= 1) {
         return 0;
     }
-    return RSSI_SQUELCH_MIN_DBM + ((level - 2) * RSSI_SQUELCH_STEP) + ((rs.channel.rx_freq >= UHF_FROM) ? 167 : 177);
+    return RSSI_SQUELCH_MIN_DBM + ((level - 2) * RSSI_SQUELCH_STEP) + radio_rssi_offset(rs.channel.rx_freq);
 }
 
 /* Pins */
@@ -1409,11 +1416,11 @@ uint8_t radio_signal(void)
 int radio_signal_dbm(void)
 {
     // FD6818 RSSI register 0x67, bits 8:0: 0.5 dB counts, dBm = register / 2 - 160 (programming guide). signal_shown
-    // is the register halved (1 dB counts), so the chip's input reads raw - 160. The front end ahead of it adds gain;
-    // the DM-32's 17 dB (VHF) / 7 dB (UHF) allowance (raw - 177 / - 167) is used for the DM-36 too until a signal
-    // generator gives the DM-36 its own offset. The older line through the standby noise and a DM-32 reading at full
-    // scale was 5.6 dB a count - it threw every real signal far over S9.
-    int dbm = (int)signal_shown - ((rs.channel.rx_freq >= UHF_FROM) ? 167 : 177);
+    // is the register halved (1 dB counts), so the chip's input reads raw - 160. The board's offset (board.h,
+    // BOARD_RSSI_DBM_OFFSET_*) allows for the front end; on the DM-36 it is 160 for both bands, checked against the
+    // 439.150 MHz repeater (raw 91-92 -> -69..-68 dBm). The older line through the standby noise and a DM-32 reading
+    // at full scale was 5.6 dB a count - it threw every real signal far over S9.
+    int dbm = (int)signal_shown - radio_rssi_offset(rs.channel.rx_freq);
 #if BOARD_VOLUME_POT
     // The meter shows the signal, not the receiver's audio state (2026-11-28): a carrier the squelch has not opened on
     // reads at its level too. What it must not do is hold a level with nothing on the air - the DM-32 reads -140 dBm

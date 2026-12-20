@@ -47,6 +47,15 @@
 #ifndef BOARD_VOLUME_ZERO_RAW
 #define BOARD_VOLUME_ZERO_RAW 0
 #endif
+/* RSSI (FD6818 register 0x67, raw = register >> 1): dBm at the chip input = raw - 160 per the programming guide.
+ * The board's front end adds gain; the offset below turns a raw reading into antenna-referred dBm. The DM-32's
+ * 7 dB (UHF) / 17 dB (VHF) allowance is the default; the DM-36 overrides it in board_dm36.h. */
+#ifndef BOARD_RSSI_DBM_OFFSET_UHF
+#define BOARD_RSSI_DBM_OFFSET_UHF 167
+#endif
+#ifndef BOARD_RSSI_DBM_OFFSET_VHF
+#define BOARD_RSSI_DBM_OFFSET_VHF 177
+#endif
 
 /* Boards without LEFT / RIGHT may add their own keys for changing a value on
  * list-like screens. The default keeps the DM-32 code path byte-for-byte. */

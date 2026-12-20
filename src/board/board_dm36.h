@@ -80,6 +80,13 @@
 
 /* The power / volume pot is on ADC channel 0; its full travel measured 0 - 690. */
 #define BOARD_VOLUME_POT 1
+
+/* S meter: the FD6818 programming guide's own scale, dBm = register 0x67 / 2 - 160 = raw - 160 (raw is the register
+ * halved, 1 dB a count). Checked against the 439.150 MHz repeater with the stock antenna on 2026-12-20: the steady
+ * carrier reads 91-93 (signal_shown), i.e. -69..-67 dBm (S9 +4..+6 dB), not the DM-32's 7/17 dB lower scale. The VHF value is
+ * the guide's too (no VHF reference measured yet). */
+#define BOARD_RSSI_DBM_OFFSET_UHF 160
+#define BOARD_RSSI_DBM_OFFSET_VHF 160
 /* Calibrated mechanical minimum (reads 5-8); scale the remaining travel from true mute to 100%. */
 #define BOARD_VOLUME_ZERO_RAW 8
 

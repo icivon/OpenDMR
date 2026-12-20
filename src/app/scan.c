@@ -109,7 +109,7 @@ static int signal_dbm(void)
     uint8_t peak = radio_scan_peak(&samples);
     uint8_t signal = (samples > 0) ? peak : radio_signal_raw();
 
-    return (int)signal - ((radio_band_of(radio_rx_frequency()) == 2) ? 167 : 177); // radio.h radio_signal()
+    return (int)signal - radio_rssi_offset(radio_rx_frequency()); // radio.h radio_signal()
 }
 
 static bool strong_enough(void)

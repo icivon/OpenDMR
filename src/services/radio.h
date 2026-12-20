@@ -132,8 +132,9 @@ bool radio_is_receiving(void); // the squelch open or a digital call heard (the 
 #define RADIO_QUIET_MS 3000     // a pause between the overs of a QSO is shorter
 bool radio_channel_busy(void);  // received audio, or on a digital channel any signal (-105 dBm, any CC / TS)
 bool radio_channel_quiet(void); // not busy for RADIO_QUIET_MS (a UI_DATA_SIGNAL when it becomes true)
-uint8_t radio_signal(void);    // RSSI, averaged for showing (dBm = value - 177 on VHF, - 167 on UHF)
+uint8_t radio_signal(void);    // RSSI, averaged for showing (dBm = value - radio_rssi_offset(frequency))
 int radio_signal_dbm(void);
+int radio_rssi_offset(uint32_t frequency); // the board's raw-to-dBm offset for this band (FD6818 + front end)
 uint8_t radio_signal_raw(void); // the last reading (the RSSI screen)
 uint8_t radio_noise(void);      // the last noise reading (the RSSI screen)
 // An idle digital channel (no engine running): one reading for the meter and the S meter's average, so the reading

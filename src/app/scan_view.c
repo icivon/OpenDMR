@@ -174,7 +174,7 @@ void scan_view_start(scan_view_t *v, bool channels, uint32_t low, uint32_t high)
 void scan_view_reading(scan_view_t *v, uint32_t at, uint8_t signal, uint32_t frequency)
 {
     int bin = bin_of(v, at);
-    int dbm = (int)signal - ((radio_band_of(frequency) == 2) ? 167 : 177); // radio.h radio_signal()
+    int dbm = (int)signal - radio_rssi_offset(frequency); // radio.h radio_signal()
 
     if ((bin < 0) || (signal == 0)) {
         return;
@@ -249,7 +249,7 @@ static void sweep_hits(scan_view_t *v, int threshold)
 
 void scan_view_sweep(scan_view_t *v, const uint8_t *signals, uint32_t passes, uint32_t frequency, int threshold)
 {
-    int offset = (radio_band_of(frequency) == 2) ? 167 : 177; // radio.h radio_signal()
+    int offset = radio_rssi_offset(frequency); // radio.h radio_signal()
 
     if (passes != v->passes) { // a pass done: it goes into the waterfall as it was, its signals into the recent ones
         if (v->passes != 0) {
