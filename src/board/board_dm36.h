@@ -47,18 +47,15 @@
  * "DMR mic" sound option (settings.mic_gain_dmr, 0..20 dB, 16 by default), the FM one "FM mic". */
 #define BOARD_MIC_ANALOG_BOOST 0x04
 
-/* REG_AF (0x47), from the stock DM-36 firmware: the FM audio out is 0x6042 (audio source 0, written at 0x0300E952),
- * the mute 0x6040 (bit 1 clear, 0x0306A272). The DM-32's values are 0x6142 (source 1) and 0x6042; on the FD6818B
- * the source 1 is not the demodulated voice - written there the receiver played a loud noise, and 0x6042, thought a
- * mute, never muted (the standby noise, the burst on a channel change). */
+/* REG_AF (0x47): bits 11:8 select the AF source. 0x6040 is the mute (source 0); 0x6142 is the stock DM-36's
+ * demodulated-audio word (source 1), written when the squelch opens. 0x6042 - used here earlier as the "FM audio"
+ * word - is source 0 and therefore muted, which is why it only ever gave noise. */
 #define BOARD_AF_MUTED 0x6040
-#define BOARD_AF_FM    0x0
-/* The received audio on this board: the FM source 0 value the stock firmware writes (0x6042) left the speaker with
- * noise only, a strong signal and the squelch open. The one word measured to put audio on that pin is the discriminator
- * (0x6943): it is what the digital modes receive, and with the audio switch low it came out of the speaker as the
- * undecoded bursts (the "machine gun" at the top). So the analog modes take it too, and the modem's own FM audio out
- * stays unused. The sound is a flat discriminator (no de-emphasis): it is the link being proved, not the final tone. */
-#define BOARD_AF_FM_WORD 0x6943
+#define BOARD_AF_FM    0x1
+/* Analog receive must use the demodulated audio source: it passes through FD6818 0x48, so the volume knob's Gain2 /
+ * DAC curve actually reaches the speaker. The raw discriminator word 0x6943 bypasses that gain - the reason the knob
+ * did nothing on UHF/VHF channels - and stays only in the DMR table, where the software demod needs it. */
+#define BOARD_AF_FM_WORD 0x6142
 #define BOARD_AF_WORD_DEMOD_SOURCE 0
 
 /* The RadioFoundry DM-36 board map identifies PTA29 as the broadcast tuner enable, active low.
