@@ -87,8 +87,15 @@ static const fd68xx_setting_t fm_settings[] = {
 };
 
 // DMR: the stock firmware's DMR table (0x0300f26e): 0x43 = 0x0048 (the bandwidth), 0x47 = 0x6740 / 0x6943,
-// 0x7E = 0xB03F. The final values of 0x13 / 0x4A / 0x28 are the stock writes at 0x0300f28a..0x0300f2de:
-// the earlier 0x13 = 0x03FF, 0x4A = 0x5450, 0x47 = 0x6740 are the first pass and are superseded.
+// 0x7E = 0xB03F in the stock, changed to 0x303F here. The final values of 0x13 / 0x4A / 0x28 are the stock writes at
+// 0x0300f28a..0x0300f2de: the earlier 0x13 = 0x03FF, 0x4A = 0x5450, 0x47 = 0x6740 are the first pass and are
+// superseded.
+// 0x7E: bit 15 (0x8000, trx_fd68xx.c AGC_FIX) fixes the AGC at index 3 (0x13 = 0x03DF, the highest gain): the DMR
+// receive then has no AGC at all (the FM table writes 0x302E, automatic) and a strong signal saturates the receiver.
+// The DM-32's driver made the same change (its dmr_settings: 0x303F): with the gain fixed the RSSI tops out at about
+// -57 dBm (S8) however close the station, automatic it reads S9+40 like FM, and the weak-signal bad frames measured
+// the same. The low byte stays the stock 0x3F; the AGC table (0x10..0x13, 0x14 = 0x0210) and the threshold
+// (0x49 = 0x2A32) are what the stock init and set_demod() already write, shared with this board's FM AGC.
 // 0x50 is not written here (the stock's DMR table doesn't either): on the FD6818B its bit 15 is the analog
 // transmit (the stock writes 0xBB20 around the transmit and 0x3B20 elsewhere, as the FD6818B's tx_on() does),
 // not the FD6818's raw baseband. The raw audio of the digital modes comes with 0x47 = 0x6943.
@@ -98,7 +105,7 @@ static const fd68xx_setting_t fm_settings[] = {
 // decodes.
 static const fd68xx_setting_t dmr_settings[] = {
     {0x31, 0x0000}, {0x42, 0x6F5A}, {0x2A, 0x6600}, {0x47, 0x0000}, {0x30, 0x0000}, {0x13, 0x03FF}, {0x47, 0x6740},
-    {0x48, 0xB2F5}, {0x7E, 0xB03F}, {0x2B, 0x00E0}, {0x43, 0x0048}, {0x78, 0x6968}, {0x30, 0x0000}, {0x37, 0x9D1F},
+    {0x48, 0xB2F5}, {0x7E, 0x303F}, {0x2B, 0x00E0}, {0x43, 0x0048}, {0x78, 0x6968}, {0x30, 0x0000}, {0x37, 0x9D1F},
     {0x30, 0x0000}, {0x30, 0xBFF1}, {0x13, 0x03DF}, {0x4A, 0x5430}, {0x28, 0x0A40}, {0x47, 0x6943},
     {0x3F, 0x0000}, {0xC7, 0x6943}, {0x47, 0x6943},
 };
