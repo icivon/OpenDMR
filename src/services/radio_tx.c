@@ -130,11 +130,13 @@ void transmit_on(void)
     squelch_close();
     rx_beep_cancel();
     leds_red(true);
-    trx_set_tx_tone(rs.channel.tx_tone);
     trx_set_frequency(tx, wide);
     lna(false, 0);
     trx_transmit_prepare();
     trx_fm_tx_cal(factory_cal_fm_deviation(tx));
+    // After transmit_prepare(): the DM-36's stock FM transmit set-up writes 0x51 = 0 (REG_CSS_MODE), which would
+    // clear the CTCSS / DCS set before it; the tone goes on just before the carrier, as the stock firmware does
+    trx_set_tx_tone(rs.channel.tx_tone);
     trx_set_mic_gain(settings.mic_gain_fm); // the FM mic goes to the FD6818 (the codec gain is the DMR one)
     modem_fm_transmit(wide, settings.mic_gain_fm);
 #if BOARD_MIC_SAME_LEVEL_FOR_ANALOG
