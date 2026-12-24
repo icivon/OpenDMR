@@ -340,8 +340,8 @@ def main():
             sys.exit('--baud %s: the radio takes 115200 to %d' % (args.baud, UART_CLOCK // 4))
 
     image = open(args.bin, 'rb').read()
-    if image[:9] == b'BFUV32-V2':
-        image = image[0x100:]  # the upgrade mode's header
+    if image[:9] in (b'BFUV32-V2', b'BFUV36-V1'):
+        image = image[0x100:]  # the upgrade mode's header (the DM-32's and the DM-36's)
     if LOADER_MARKER not in image:
         sys.exit('not our firmware with the cable update loader: not written')
     image += b'\xFF' * (-len(image) % SECTOR)

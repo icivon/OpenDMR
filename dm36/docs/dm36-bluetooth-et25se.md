@@ -193,7 +193,7 @@ cd src
 make BOARD=dm36
 ```
 
-Makefile 默认使用 `csky-elfabiv2-` 前缀。生成 `build/opendmr_dm36_BFUV32.bin`（文件名沿用旧习惯，但内容已是 `BFUV36-V1` 头）。
+Makefile 默认使用 `csky-elfabiv2-` 前缀。生成 `build/opendmr_dm36_BFDM36.bin`（DM-36 原厂升级模式包，文件内是 `BFUV36-V1` 头）；不带头的 `build/opendmr_dm36.bin` 用于 `fw_update.py` 串口刷写。
 
 **隔离边界（已验证）**：
 
@@ -245,7 +245,7 @@ A 类 1–11 已全部实现并通过编译（2026-11-30），第 12 项受硬�
 ### D. 交付与后续
 
 25. **模块端到端尚未验证**：UART2 内部 loopback 失败，实机未收到模块响应；菜单行为目前只确认代码路径和编译结果。
-26. **文件名**：DM36 产物仍叫 `*_BFUV32.bin`，内容是 `BFUV36-V1` 头，容易误导刷机的人。
+26. **文件名**（已改）：DM36 原厂升级包现叫 `*_BFDM36.bin`（内容 `BFUV36-V1` 头）；`fw_update.py` 也能识别 `BFUV36-V1` 头并剥掉。
 27. **配置迁移**：magic 从 `BTC1` 升到 `BTC2`（配置结构增加了音频名、模拟增益、角色、配对可见、PTT MAC），旧设置会失效，升级后需重新设置一次。
 28. **原厂状态机未还原**：如需精确复刻，可安装 capstone 后对字符串池引用处反汇编（当前环境未装）。
 

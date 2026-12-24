@@ -37,6 +37,17 @@ TARGET       := $(BUILD)/opendmr_dm36
 BOARD_CFLAGS := -DBOARD_DM36
 endif
 
+# The stock update mode's package (the 256-byte header: 0xFF padding, "END" at 0xFD): the DM-36 stock loader
+# expects "BFUV36-V1" (the original DM36.NRFB.01.026 package), the DM-32 "BFUV32-V2". The DM-36 package is named
+# BFDM36, not the DM-32's BFUV32.
+ifeq ($(BOARD),dm36)
+FW_SUFFIX := BFDM36
+FW_HEADER := BFUV36-V1
+else
+FW_SUFFIX := BFUV32
+FW_HEADER := BFUV32-V2
+endif
+
 CPU     := -mcpu=ck803s
 # Our AMBE+2 vocoder lives in the research tree (vocoder/c/ambe) and is built from there
 VOCODER := ../vocoder/c/ambe
@@ -132,7 +143,7 @@ S_SRCS  := $(foreach d,$(SRCDIRS),$(wildcard $(d)/*.S))
 OBJS    := $(addprefix $(BUILD)/,$(C_SRCS:.c=.o) $(S_SRCS:.S=.o))            $(patsubst $(VOCODER)/%.c,$(BUILD)/vocoder/%.o,$(wildcard $(VOCODER)/*.c)) \
            $(patsubst $(P25CORE)/%.c,$(BUILD)/p25/%.o,$(P25_SRCS))
 
-all: $(TARGET)_BFUV32.bin $(TARGET).elf.asm check-cpu
+all: $(TARGET)_$(FW_SUFFIX).bin $(TARGET).elf.asm check-cpu
 	$(SIZE) $(TARGET).elf
 
 # The image must be CK803S code, and the check looks at the ELF because -mcpu alone is not enough: a toolchain without
@@ -171,14 +182,8 @@ $(TARGET).elf: $(OBJS) ckcpu.ld
 $(TARGET).bin: $(TARGET).elf check-cpu
 	$(OBJCOPY) -O binary $< $@
 
-# 256-byte header: 0xFF padding, "END" at 0xFD. The DM-36 stock loader expects "BFUV36-V1"
-# (the original DM36.NRFB.01.026 package); keep the DM-32 name "BFUV32-V2".
-ifeq ($(BOARD),dm36)
-FW_HEADER := BFUV36-V1
-else
-FW_HEADER := BFUV32-V2
-endif
-$(TARGET)_BFUV32.bin: $(TARGET).bin
+# 256-byte header (FW_HEADER, named above): 0xFF padding, "END" at 0xFD.
+$(TARGET)_$(FW_SUFFIX).bin: $(TARGET).bin
 	(printf '$(FW_HEADER)'; head -c 244 /dev/zero | tr '\000' '\377'; printf 'END'; cat $<) > $@
 
 $(TARGET).elf.asm: $(TARGET).elf
