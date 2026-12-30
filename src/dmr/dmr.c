@@ -48,6 +48,7 @@
 #include "hr_c7000.h"
 #include "radio.h"
 #include "dmr.h"
+#include "vocoder.h"
 #include "p25_phy.h"
 #include "aprs_dmr.h"
 #include "dmr_soft.h"
@@ -186,6 +187,10 @@ void dmr_channel(const codeplug_channel_t *channel)
     dmr_compat_set_channel(channel);
     HRC7000ClearColorCodeSynchronisation(); // as uiChannelMode.c after trxSetDMRColourCode()
     HRC7000UpdateRepeaterMode();
+    // Load the AMBE overlay before interrupts go off: since the merge it lives in the data flash (fwdata), read
+    // over SPI with the flash mutex; codecInit() inside the critical section below then finds it already there
+    // instead of taking a FreeRTOS mutex and enabling interrupts inside CPU_CRITICAL_ENTER().
+    vocoder_sync();
     CPU_CRITICAL_ENTER();
     HRC7000InitDigital();
     CPU_CRITICAL_EXIT();

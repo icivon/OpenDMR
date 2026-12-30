@@ -340,6 +340,24 @@ static int8_t am_gain_step(void)
     return fd68xx_am_gain_step(2);
 }
 
+// The shared FD6818 FSK receive / frequency count / CSS scan helpers added with the upstream merge are for the
+// DM-32's FD6818, not the DM-36's FD6818B (its stock firmware uses different 0x3F / 0x51 words). receive_on()
+// armed FSK RX on every retune and squelch_check() polled it and scanned CSS on each carrier: on the DM-36
+// those writes reset the radio. Keep these unadapted features off until the FD6818B's own sequences are known.
+static void fsk_rx_unsupported(const uint8_t sync[4], uint8_t length, bool on)
+{
+    (void)sync;
+    (void)length;
+    (void)on;
+}
+
+static bool fsk_rx_poll_unsupported(uint8_t *data, uint8_t length)
+{
+    (void)data;
+    (void)length;
+    return false;
+}
+
 trx_driver_t trx_dm36 = {
     .name = "FD6818B",
     .id = 0x4829,
@@ -390,11 +408,12 @@ trx_driver_t trx_dm36 = {
     .set_rx_tone = set_rx_tone,
     .set_tx_tone = fd68xx_set_tx_tone,
     .rx_tone_detected = fd68xx_rx_tone_detected,
-    .fsk_rx = fd68xx_fsk_rx,
-    .fsk_rx_poll = fd68xx_fsk_rx_poll,
+    .fsk_rx = fsk_rx_unsupported,
+    .fsk_rx_poll = fsk_rx_poll_unsupported,
 
-    .freq_count = fd68xx_freq_count,
-    .freq_count_read = fd68xx_freq_count_read,
-    .css_scan = fd68xx_css_scan,
-    .css_scan_read = fd68xx_css_scan_read,
+    // No FD6818 frequency count / CSS scan: the register sequences are not adapted to the FD6818B.
+    .freq_count = NULL,
+    .freq_count_read = NULL,
+    .css_scan = NULL,
+    .css_scan_read = NULL,
 };
