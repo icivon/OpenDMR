@@ -52,6 +52,7 @@
 #include "settings.h"
 #include "codeplug.h"
 #include "dstar_radio.h"
+#include "dstar_lists.h"
 #include "codeplug_text.h"
 #include "vfo_screen.h"
 #include "channel_screen.h"
@@ -80,7 +81,7 @@ enum {
     ITEM_TOT,
     ITEM_RX_ONLY,
     ITEM_P25_TRUNK,
-    ITEM_NXDN_RATE,
+    ITEM_RATE,
     ITEM_ZONE_SKIP,
     ITEM_ALL_SKIP,
     ITEM_VOX,
@@ -273,16 +274,38 @@ static void step_value(uint8_t *value, int direction, int min, int max)
     }
 }
 
+// D-STAR's RPT (#741): DIRECT (simplex), the D-STAR settings' repeater, then those of the codeplug's list; no wrap
+static void step_dstar_repeater(int direction)
+{
+    int number = codeplug_dstar_repeater(edit);
+
+    if (!codeplug_dstar_via_repeater(edit)) {
+        if (direction > 0) {
+            codeplug_set_dstar_repeater(edit, 0);
+        }
+        return;
+    }
+    if (direction > 0) {
+        number = dstar_repeater_next(number, 1);
+        if (number != 0) { // else the last one: stays
+            codeplug_set_dstar_repeater(edit, number);
+        }
+    } else if (number != 0) {
+        codeplug_set_dstar_repeater(edit, dstar_repeater_next(number, -1)); // before the first: the settings' (0)
+    } else {
+        codeplug_set_dstar_via_repeater(edit, false);
+    }
+}
+
 // The TG list, contact and APRS configuration items step through the ones in the codeplug, "none" (0) first
 
 static void step_rx_group(int direction)
 {
-    codeplug_rx_group_t group;
     int number = edit->rx_group_list;
 
     do {
         number += direction;
-    } while ((number > 0) && (number <= CODEPLUG_RX_GROUPS_MAX) && !codeplug_get_rx_group(number, &group));
+    } while ((number > 0) && (number <= CODEPLUG_RX_GROUPS_MAX) && !codeplug_rx_group_in_use(number));
     if ((number >= 0) && (number <= CODEPLUG_RX_GROUPS_MAX)) {
         edit->rx_group_list = (uint8_t)number;
     }
@@ -366,8 +389,8 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
                 uint8_t dgid = codeplug_ysf_dgid(edit);
                 step_value(&dgid, direction * (fast ? 10 : 1), 0, CODEPLUG_YSF_DGID_MAX);
                 codeplug_set_ysf_dgid(edit, dgid);
-            } else if (is_dstar()) { // simplex, or via the D-STAR settings' repeater
-                codeplug_set_dstar_via_repeater(edit, !codeplug_dstar_via_repeater(edit));
+            } else if (is_dstar()) {
+                step_dstar_repeater(direction);
             } else if (!fm) {
                 uint8_t cc = codeplug_colour_code(edit); // from the colour code in use (the byte may hold a NAC)
                 step_value(&cc, direction, 0, COLOUR_CODE_MAX);
@@ -385,7 +408,7 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
                 {
                     uint16_t *tone = ((item == ITEM_RX_CSS) ? &edit->rx_tone : &edit->tx_tone);
 
-                    *tone = tones_step(*tone, direction * (fast ? CSS_FAST_STEP : 1));
+                    *tone = tones_step(*tone, direction * (fast ? CSS_FAST_STEP : 1), item == ITEM_TX_CSS);
                 }
             }
             break;
@@ -395,9 +418,10 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
             }
             break;
         case ITEM_STEP: {
+            int count = (int)vfo_screen_step_count(edit);
             int step = (edit->vfo_flag5 >> VFO_STEP_SHIFT) + direction;
 
-            step = (step < 0) ? 0 : ((step >= VFO_SCREEN_STEPS) ? (VFO_SCREEN_STEPS - 1) : step);
+            step = (step < 0) ? 0 : ((step >= count) ? (count - 1) : step);
             edit->vfo_flag5 = (uint8_t)((edit->vfo_flag5 & 0x0F) | (step << VFO_STEP_SHIFT));
             break;
         }
@@ -412,9 +436,11 @@ static void change(int item, int direction, bool fast, uint8_t modifiers)
                 set_bit(&edit->flag3, CODEPLUG_FLAG3_P25_TRUNK, on);
             }
             break;
-        case ITEM_NXDN_RATE: // NXDN48 / NXDN96 (codeplug_channel_nxdn96())
+        case ITEM_RATE: // NXDN48 / NXDN96 (codeplug_channel_nxdn96()); YSF: DN / VW (codeplug_channel_ysf_vw())
             if (is_nxdn()) {
                 set_bit(&edit->flag3, CODEPLUG_FLAG3_NXDN96, on);
+            } else if (is_ysf()) {
+                set_bit(&edit->flag3, CODEPLUG_FLAG3_YSF_VW, on);
             }
             break;
         case ITEM_ZONE_SKIP:
@@ -513,7 +539,7 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
         [ITEM_TOT] = TEXT_TOT,
         [ITEM_RX_ONLY] = TEXT_RX_ONLY,
         [ITEM_P25_TRUNK] = TEXT_P25_TRUNK_FOLLOW,
-        [ITEM_NXDN_RATE] = TEXT_NXDN_RATE,
+        [ITEM_RATE] = TEXT_NXDN_RATE,
         [ITEM_ZONE_SKIP] = TEXT_ZONE_SKIP,
         [ITEM_ALL_SKIP] = TEXT_ALL_SKIP,
         [ITEM_POWER] = TEXT_CHANNEL_POWER,
@@ -586,7 +612,7 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             } else if (is_dstar()) {
                 snprintf(label, label_size, "RPT");
                 if (codeplug_dstar_via_repeater(edit)) {
-                    dstar_radio_repeater(out, size); // "VA3BPF B" (the D-STAR settings), or "-" if none set
+                    dstar_radio_repeater(codeplug_dstar_repeater(edit), out, size); // "VA3BPF B", or "-" if none set
                 } else {
                     snprintf(out, size, "DIRECT");
                 }
@@ -612,10 +638,10 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
             } else if (number == 0) {
                 snprintf(out, size, "%s", text(TEXT_NONE));
             } else if (item == ITEM_TG_LIST) {
-                codeplug_rx_group_t group;
+                char name[CODEPLUG_NAME_LENGTH];
 
-                if (codeplug_get_rx_group((int)number, &group)) {
-                    codeplug_text_name(group.name, CODEPLUG_NAME_LENGTH, out, size);
+                if (codeplug_rx_group_name((int)number, name)) {
+                    codeplug_text_name(name, CODEPLUG_NAME_LENGTH, out, size);
                 } else {
                     snprintf(out, size, "%u", number);
                 }
@@ -676,8 +702,10 @@ static void format_item(int item, char *label, size_t label_size, char *out, siz
         case ITEM_P25_TRUNK:
             snprintf(out, size, "%s", is_p25() ? on_off(codeplug_channel_p25_trunk(edit)) : na);
             break;
-        case ITEM_NXDN_RATE:
-            snprintf(out, size, "%s", is_nxdn() ? (codeplug_channel_nxdn96(edit) ? "NXDN96" : "NXDN48") : na);
+        case ITEM_RATE:
+            snprintf(out, size, "%s",
+                     is_nxdn() ? (codeplug_channel_nxdn96(edit) ? "NXDN96" : "NXDN48")
+                               : (is_ysf() ? (codeplug_channel_ysf_vw(edit) ? "VW" : "DN") : na));
             break;
         case ITEM_ZONE_SKIP:
             snprintf(out, size, "%s", on_off(edit->flag4 & FLAG4_ZONE_SKIP));
@@ -895,7 +923,7 @@ static void leave(void)
 // The grid's items in their order; those the channel's mode has no use for (N/A) are left out
 static const uint8_t grid_items[] = {
     ITEM_POWER,     ITEM_MODE,     ITEM_SQUELCH,   ITEM_BANDWIDTH, ITEM_RX_CSS,    ITEM_TX_CSS,  ITEM_TIMESLOT,
-    ITEM_COLOUR_CODE, ITEM_CONTACT, ITEM_TG_LIST,  ITEM_NXDN_RATE, ITEM_P25_TRUNK, ITEM_STEP,    ITEM_TOT,
+    ITEM_COLOUR_CODE, ITEM_CONTACT, ITEM_TG_LIST,  ITEM_RATE, ITEM_P25_TRUNK, ITEM_STEP,    ITEM_TOT,
     ITEM_VOX,       ITEM_ZONE_SKIP, ITEM_ALL_SKIP, ITEM_RX_ONLY,   ITEM_APRS,
 };
 
@@ -1047,9 +1075,8 @@ void channel_details_step_frequency(bool tx, int direction)
         apply_shift(direction);
         return;
     }
-    int32_t step = (int32_t)vfo_screen_step_of(edit) * direction;
-    uint32_t rx = edit->rx_freq + (uint32_t)step;
-    uint32_t tx_freq = edit->tx_freq + (uint32_t)step;
+    uint32_t rx = vfo_screen_step_frequency(edit, edit->rx_freq, direction);
+    uint32_t tx_freq = edit->tx_freq + (rx - edit->rx_freq); // along, the offset kept
 
     if (!codeplug_frequency_is_valid(rx)) {
         return;
@@ -1237,8 +1264,10 @@ static void draw(void)
     bars_draw_title(text(TEXT_CHANNEL_DETAILS), position);
     bool adjustable = false;
 
-    for (int row = 0; row < LIST_VIEW_ROWS; row++) {
-        int item = list_row_index(row, current, ITEM_COUNT);
+    int32_t rows = list_view_rows_shown();
+
+    for (int row = 0; row < rows; row++) {
+        int item = list_row_index_n(row, current, ITEM_COUNT, rows);
         if (item < 0) {
             break;
         }

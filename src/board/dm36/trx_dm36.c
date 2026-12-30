@@ -168,7 +168,8 @@ static void set_bandwidth(trx_bandwidth_t bandwidth)
         [TRX_BANDWIDTH_25] = BANDWIDTH_25,
         [TRX_BANDWIDTH_12_5] = BANDWIDTH_12_5,
         [TRX_BANDWIDTH_6_25] = BANDWIDTH_6_25,
-        [TRX_BANDWIDTH_DMR] = BANDWIDTH_DMR,
+        [TRX_BANDWIDTH_DIGITAL] = BANDWIDTH_DMR,
+        [TRX_BANDWIDTH_DIGITAL_NARROW] = BANDWIDTH_DMR, // the DM-36 has one digital word (the stock's 0x0048)
     };
 
     trx_spi_write(0x43, values[bandwidth]);
@@ -327,6 +328,18 @@ static void set_rx_tone(uint16_t tone)
     fd68xx_set_rx_tone(tone);
 }
 
+// The receive bandwidth the shared wide_baseband() asks for: the DM-36's digital AF word
+static void wide_baseband(bool on)
+{
+    fd68xx_wide_baseband(on, AF_DMR);
+}
+
+// AM's gain as the shared AM code reads it, the FM gain reference as on the FD6818B (2 dB)
+static int8_t am_gain_step(void)
+{
+    return fd68xx_am_gain_step(2);
+}
+
 trx_driver_t trx_dm36 = {
     .name = "FD6818B",
     .id = 0x4829,
@@ -344,7 +357,8 @@ trx_driver_t trx_dm36 = {
     .set_demod = set_demod,
     .set_bandwidth = set_bandwidth,
     .am_gain_reset = fd68xx_am_gain_reset,
-    .am_gain_step = fd68xx_am_gain_step,
+    .am_gain_step = am_gain_step,
+    .am_wide = fd68xx_am_wide,
 
     .idle = idle,
     .set_band = set_band,
@@ -366,10 +380,21 @@ trx_driver_t trx_dm36 = {
     .tx_tail = fd68xx_tx_tail,
     .tx_tail_end = fd68xx_tx_tail_end,
     .tx_fsk = fd68xx_tx_fsk,
+    .tx_baseband = fd68xx_tx_baseband,
+    .ssb_baseband = fd68xx_ssb_baseband,
+    .wide_baseband = wide_baseband,
+    .rf_gain = fd68xx_rf_gain,
 
     .af_out = fd68xx_af_out,
     .read_signal = fd68xx_read_signal,
     .set_rx_tone = set_rx_tone,
     .set_tx_tone = fd68xx_set_tx_tone,
     .rx_tone_detected = fd68xx_rx_tone_detected,
+    .fsk_rx = fd68xx_fsk_rx,
+    .fsk_rx_poll = fd68xx_fsk_rx_poll,
+
+    .freq_count = fd68xx_freq_count,
+    .freq_count_read = fd68xx_freq_count_read,
+    .css_scan = fd68xx_css_scan,
+    .css_scan_read = fd68xx_css_scan_read,
 };

@@ -26,14 +26,19 @@
  * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
  */
 
-// An APRS station of the last heard list (LAST_HEARD_TS_APRS): where it is (a compass to it, the distance), when it
-// was heard, its position and locator, its text. Up / down: the list's other APRS stations. Pushed with the
-// station's callsign (const char *).
+// A station of the last heard list: where it is (a compass to it, the distance), when it was heard, its position and
+// locator, its text. An APRS station (LAST_HEARD_TS_APRS), or the caller of any mode whose call carried a position
+// (#739). Up / down: the list's other APRS stations, or the other callers with a position.
 #ifndef APRS_STATION_H
 #define APRS_STATION_H
 
 #include "ui.h"
+#include "last_heard.h"
 
 extern const ui_screen_t aprs_station_screen;
+void aprs_station_open(const last_heard_entry_t *e);
+
+// The APRS banner's action (ui_set_banner_action()): the menu key on it opens the station's page
+void aprs_station_init(void);
 
 #endif

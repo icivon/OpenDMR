@@ -102,7 +102,7 @@ FreeRTOS 数字越大优先级越高。原 uC/OS 是数字越小越高：主任�
 | 声码器 / 升级区 | 0x00044400 ~ 0x00056F24（74.8 KB，`ckcpu.ld` 的 `__update_area_start/end`） | 我们的声码器（`.vocoder_overlay`），第一次 DMR 编解码时 `vocoder_sync()` 从 Flash 拷入；不支持原厂编解码器。声码器占 53.4 KB：编码器代码（放 RAM 是为了避开 Flash 总线干扰话筒）、常用的表（`AMBE_RAM_DATA`，`.vocoder_rodata`）、编解码状态；解码器代码留在有缓存的 Flash 里，那样更快 |
 | 升级程序 | 0x00044400 | 数据线升级时由固件里的装载器放到这里运行（见第 8 节），这时收发已停 |
 
-RAM 已经很紧（原固件 bss 约 145 KB）。任务栈大小要按实测的高水位来定（`uxTaskGetStackHighWaterMark`）。g_top_irqstack 到 0x44400 之间是空的，写频线调试工具（跳板、大栈，声码器测速约要 6.6 KB）用它：0.10.4（2026-12-02）的发行版约 4.5 KB。调试用的记录和测试函数（约 26 KB）一次放不下，按组编译，组名逗号分开（`make DEBUG=1` 会停下并列出各组）。mic、p25、modem 三组一起放不下，mic 加 modem 再开 RX_CAPTURE 也放不下，其余组合都能链接：`make DEBUG=mic`（话筒电平）、`p25`（P25 监听和延迟日志）、`modem`（P25 抓取 / 发射日志 / 发射测试、NXDN 鉴频抓取）、`vocoder`（声码器测速）、`dmr`（DMR 发射跟踪），例如 `make DEBUG=mic,p25`。发行版里记录只留 1 条，测试函数不链接；`tools/debug` 里对应的工具要用含该组的调试版。调试版为了放得下，不留 16 KB 的语言槽（`services/language.c`）：只有英文，`DEBUG_LANG=zh` 再把一种语言编进程序闪存（语言文件来自 va3bpf/opendmr-languages）。`make check-configs` 编译常用的几种配置（Makefile 的 CONFIGS），确认都还能链接，并打印各自剩下的内存。
+RAM 已经很紧（原固件 bss 约 145 KB）。任务栈大小要按实测的高水位来定（`uxTaskGetStackHighWaterMark`）。g_top_irqstack 到 0x44400 之间是空的，写频线调试工具（跳板、大栈，声码器测速约要 6.6 KB）用它：0.10.4（2026-12-02）的发行版约 4.5 KB，2026-12-27 只剩 148 字节，缩小 hrc7000、hotspot、gps 三个任务栈后约 10.3 KB（栈用量用 `tools/debug/stacks.py` 量）。调试用的记录和测试函数（约 26 KB）一次放不下，按组编译，组名逗号分开（`make DEBUG=1` 会停下并列出各组）。mic、p25、modem 三组一起放不下，mic 加 modem 再开 RX_CAPTURE 也放不下，其余组合都能链接：`make DEBUG=mic`（话筒电平）、`p25`（P25 监听和延迟日志）、`modem`（P25 抓取 / 发射日志 / 发射测试、NXDN 鉴频抓取）、`vocoder`（声码器测速）、`dmr`（DMR 发射跟踪），例如 `make DEBUG=mic,p25`。发行版里记录只留 1 条，测试函数不链接；`tools/debug` 里对应的工具要用含该组的调试版。调试版为了放得下，不留 16 KB 的语言槽（`services/language.c`）：只有英文，`DEBUG_LANG=zh` 再把一种语言编进程序闪存（语言文件来自 va3bpf/opendmr-languages）。`make check-configs` 编译常用的几种配置（Makefile 的 CONFIGS），确认都还能链接，并打印各自剩下的内存。
 
 **代码放 RAM 还是 Flash**（2026-11-06 实测）：RAM 只有一个端口，取指令要等数据访问，所以小循环在有缓存的 Flash 里反而更快（解码器 2.13 ms 对 2.48 ms）；但随机查的大表放 Flash 很慢（缓存装不下），要放 RAM。例外是 DMR 编码器的代码：放 Flash 时发射的话音变差，Flash 总线活动串进了话筒。
 
@@ -115,7 +115,9 @@ RAM 已经很紧（原固件 bss 约 145 KB）。任务栈大小要按实测的�
 3. **屏幕送什么只由帧缓冲决定**：界面每次完整重画，由帧缓冲比较出哪些格子变了，只重画、只送这些格子；界面代码不记录“哪里要重画”。一帧调用多次 `draw()`（空画一次，每个窗口一次），所以 `draw()` 只画不改状态（`docs/ui-design.md`）。整屏重画、整屏送出会在 FM 发射里留下脉冲（2026-12-05 实测，见下面的历史：DB6/DB7 紧挨话筒输入）。
 4. **HR_C7000 中断里不能等节拍**。
 5. **写频线上的请求会屏蔽 PTT 1 秒**（`cpsLinkBusy`）：线上的字节会被误读成耳机插孔的 PTT。调试时不要持续轮询。
-6. **FD6818 在 DMR 下寄存器 0x43 = 0x4048**，接收音量用工厂校准值等，见 `firmware/dh4570_IAP` 各处注释和提交记录。
+6. **FD6818 的数字模式带宽（寄存器 0x43）**：DMR、P25、M17、YSF 用 0x4648，D-STAR、NXDN48 用 0x4048，NXDN96 用 0x3028
+   （25 kHz）。位 11:9 是信号弱时芯片自己换用的射频滤波：原厂的 0（1.7 kHz）会切坏频偏大的模式，约 −121 dBm 时 YSF 误码 8.1 %，
+   换成 3（3 kHz）是 0.8 %；窄的两种模式反而是 0 好（2026-12-26，`trx_fd68xx.c`）。接收音量用工厂校准值等，见 `firmware/dh4570_IAP` 各处注释和提交记录。
 7. **拿不准时和原厂对比寄存器**：原厂固件可以从备份刷回；可以给它打补丁，在收发时把寄存器存进数据 Flash，再用本固件读出来比较。
 
 3. **DMR 解码不能关着中断做**：一个突发 3 帧要 7 ~ 15 ms，播放中断每 10 ms 要一块；关中断解码会让播放断流（60 ms 的空档和咔声）。`hr_c7000.c` 在临界区里只拷出 27 字节，出临界区再解码。
@@ -135,7 +137,7 @@ RAM 已经很紧（原固件 bss 约 145 KB）。任务栈大小要按实测的�
 - 断言：`freertosAssertLine`。
 - 写频线调试命令（`dm32dbg.py`）：读写内存、调用函数，搬过来后是排查问题的主要手段。
 - 卡死检测：主循环超过 2 秒没跑，就由 TIMER2 中断记录被打断的 PC，并代答写频线请求。
-- **看门狗**（`services/systime.c`）：启动完成后打开（超时 3 秒），由 1 ms 中断在 tick 和主任务都在跑时喂狗。卡死 5 秒后停止喂狗，约 8 秒复位；中断全停或 CPU 异常（中断关闭）时 3 秒后复位。写频线在用（10 秒内有请求，`dm32dbg.py` 读卡死现场）或 `systime_watchdog_hold` 非 0 时照常喂狗。关机（`power_off()`，自动关机时旋钮仍开着、电源不断）和数据线升级前关掉它。复位前把原因写进不清零的 RAM（`.noinit` 段的复位记录）；重启后在 `systime_last_reset`（[0] 魔数，[1] 原因：bit 0 tick 停 / bit 1 主任务停，或 0x100+异常号，[2] PC，其余同 `systime_monitor_last` 或异常的 PSR、LR）和 `systime_watchdog_resets`（上电以来的看门狗复位次数），用 `dm32dbg.py` 读。看门狗寄存器在它的复位后保留：卡死复位后如果要用 PTT+SK1 进升级模式，先断电再开机更稳妥（引导程序是否关看门狗未确认）。
-- **数据线升级**（不进升级模式）：`python tools/debug/fw_update.py`。固件里的装载器（`services/serial_update.c`，调试命令 'D' 'U' "UPD!"）先停掉收发、锁住所有操作、关中断，再把电脑传来的升级程序（`tools/debug/updater/updater.bin`，在 git 里，改了 `updater.c` 后用 `build.sh` 重新编译）放到 0x44400 运行。它按 4 KB 扇区比较 CRC，只写变了的扇区，写完读回，最后用看门狗复位。速率 250000（375000 时电台发往电脑的字节偶尔会丢，绿色那台升级到一半断过），全部重写约 33 秒。只写带装载器标识的固件；引导程序（0xC000 以下）不碰，失败时 PTT+SK1 仍然能用。
+- **看门狗**（`services/systime.c`）：启动完成后打开（超时 3 秒），由 1 ms 中断在 tick 和主任务都在跑时喂狗。卡死 5 秒后停止喂狗，约 8 秒复位；中断全停或 CPU 异常（中断关闭）时 3 秒后复位。只有 `systime_watchdog_hold` 非 0（`dm32dbg.py` 写，读卡死现场）时照常喂狗；写频线在用不再算（2026-11-12 一次调试调用到错地址后一直不返回，线一直算在用，看门狗一直被喂，电台卡到关机为止）。关机（`power_off()`，自动关机时旋钮仍开着、电源不断）和数据线升级前关掉它。复位前把原因写进不清零的 RAM（`.noinit` 段的复位记录）；重启后在 `systime_last_reset`（[0] 魔数，[1] 原因：bit 0 tick 停 / bit 1 主任务停，或 0x100+异常号，[2] PC，其余同 `systime_monitor_last` 或异常的 PSR、LR）和 `systime_watchdog_resets`（上电以来的看门狗复位次数），用 `dm32dbg.py` 读。看门狗寄存器在它的复位后保留：卡死复位后如果要用 PTT+SK1 进升级模式，先断电再开机更稳妥（引导程序是否关看门狗未确认）。
+- **数据线升级**（不进升级模式）：`python tools/debug/fw_update.py`。固件里的装载器（`services/serial_update.c`，调试命令 'D' 'U' "UPD!"）先停掉收发、锁住所有操作、关中断，再把电脑传来的升级程序（`tools/debug/updater/updater.bin`，在 git 里，改了 `updater.c` 后用 `build.sh` 重新编译）放到 0x44400 运行。它按 4 KB 扇区比较 CRC，只写变了的扇区，写完读回，最后用看门狗复位。先按 115200 建链，再试 750000、375000、250000，用能回话的最快一档；线上丢字节或出错时逐级降速，最低回到 115200（#267；CH340 在 375000 以上偶尔丢一个回给电脑的字节，写完的扇区读回校验）。全部重写的时间取决于用到的速率。只写带装载器标识的固件；引导程序（0xC000 以下）不碰，失败时 PTT+SK1 仍然能用。
 - **复位**：只有看门狗能做整片复位（和上电一样，调制解调器、codec 都回到复位状态；RAM 保留）。看门狗计数器从初值往上数到溢出（`WDG_OT_LOAD` 7:C0000000 约 60 秒），寄存器只能 32 位写，而且它自己的寄存器在它触发的复位后**保留**：固件 `clock_init()` 第一件事就是关掉它，否则会一直复位。`watchdog_reset()`（`hal/watchdog.c`）约 1 秒后复位，写频后的重启用它。`SYS_SOFT_RSTN = 0` 会卡死（时钟和 Flash 接口的配置不复位）；跳到引导程序入口（0x03001000）能启动，但外设保持原状（曾导致复位后 DMR 发射没声音）。
 - 写频线下读写 RAM 测声码器：`vocoder/py/vocoder_bench.py time`（速度和各步骤耗时）、直接调用 `vocoderEncodeFrame` / `vocoderDecodeFrame` 和电脑上的 C 版逐位比较（见 `vocoder/README.md`）。往 0x44400 写测试程序前确认电台空闲（`slotState` 为 0），否则会覆盖正在运行的解码器。

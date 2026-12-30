@@ -258,7 +258,7 @@ uint8_t codeplugChannelGetFlag(codeplug_channel_t *channel, ChannelFlag_t flag);
 
 typedef struct {
     int NOT_IN_CODEPLUG_numTGsInGroup;
-    uint32_t NOT_IN_CODEPLUG_contactsTG[32];
+    uint32_t NOT_IN_CODEPLUG_contactsTG[CODEPLUG_RX_GROUP_CONTACTS];
 } rx_group_t;
 
 extern rx_group_t currentRxGroupData;
@@ -361,8 +361,6 @@ typedef union {
 extern audio_and_hotspot_buffer_t audioAndHotspotDataBuffer;
 
 void codecInit(bool from_voice_prompts);
-void codecDecode(uint8_t *data, int blocks);
-void codecEncodeBlock(uint8_t *data);
 
 /* The hotspot (services/hotspot.c) */
 

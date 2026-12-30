@@ -47,6 +47,7 @@
 #include "codeplug_text.h"
 #include "settings.h"
 #include "extra_options.h"
+#include "position.h"
 #include "codeplug.h"
 #include "battery.h"
 #include "datetime.h"
@@ -58,6 +59,7 @@
 #include "channel_grid.h"
 #include "vfo_screen.h"
 #include "lockouts.h"
+#include "group_pick.h"
 #include "lock_screen.h"
 #include "radio.h"
 #include "hw.h" // BOARD_VOLUME_POT
@@ -81,6 +83,9 @@
 #include "fm_radio.h"
 #include "contacts.h"
 #include "aprs.h"
+#include "scan_zones.h"
+#include "dstar_your.h"
+#include "dstar_radio.h"
 
 #define S_METER_Y 250 // the compact one over the bottom bar, as on the VFO screen
 
@@ -119,14 +124,15 @@ static uint32_t recent_frame; // the frame they were read for (ui_frame())
 static bool recent_valid = false;
 static uint8_t recent_found;
 
-// The squelch, power, mode, bandwidth and DG-ID changed with the keys on this screen: the channel's for now, never
-// written (only the channel details write a channel). Gone with another channel, the VFO, the channel details or power
-// off, as the TG and timeslot picked here (tx_target_channel_forget()).
+// The squelch, power, mode, bandwidth, DG-ID and TG list (#460) changed with the keys on this screen: the channel's for
+// now, never written (only the channel details write a channel). Gone with another channel, the VFO, the channel
+// details or power off, as the TG and timeslot picked here (tx_target_channel_forget()).
 #define TEMP_SQL   0x01
 #define TEMP_POWER 0x02
 #define TEMP_MODE  0x04
 #define TEMP_WIDE  0x08
 #define TEMP_DGID  0x10
+#define TEMP_GROUP 0x20
 static struct {
     int number; // the channel they belong to; 0: none
     uint8_t what; // TEMP_x
@@ -135,6 +141,7 @@ static struct {
     uint8_t mode;
     bool wide;
     uint8_t dgid;
+    uint8_t group; // rx_group_list
 } temp;
 
 /* The scan (scan.c; uiChannelMode.c scanSearchForNextChannel()): the zone's channels in turn, skipping the ones
@@ -145,6 +152,15 @@ static struct {
 #define FLAG4_ALL_SKIP      0x10
 
 static scan_t scan = {.swallow_key = UI_KEY_COUNT};
+
+/* The priority channel (#548, Radio options; scan_zones.c): a scan of a zone that has it steps there every
+   PRIORITY_EVERY_MS between two channels (as the scanners' priority), then on to the channel it would have gone to.
+   A signal there pauses the scan as anywhere. While the scan stands on another one's signal it is not looked at */
+#define PRIORITY_EVERY_MS 2000
+
+static int priority_at = -1;   // its position in the zone; -1: none (not set, not in this zone)
+static int priority_back = -1; // on it for a look: where the scan goes after
+static uint32_t priority_ms;   // last looked at
 
 static int zone_size(void)
 {
@@ -227,6 +243,34 @@ static int32_t channel_distance(int number, int order)
         }
     }
     return NO_LOCATION_DISTANCE + order;
+}
+
+// The channel's location (sign 23, degrees 22:15, 1/10000 in 14:0) in 1/100000 degree
+static int32_t fixed24_e5(uint8_t b0, uint8_t b1, uint8_t b2)
+{
+    uint32_t f = b0 | ((uint32_t)b1 << 8) | ((uint32_t)b2 << 16);
+    int32_t value = (int32_t)(((f & 0x7FFFFF) >> 15) * 100000UL + ((f & 0x7FFF) * 10UL));
+
+    return (f & 0x800000) ? -value : value;
+}
+
+// "12.3km NE": the channel's location from ours (position.c, as the callers'); false: either not known
+static bool format_channel_distance(const codeplug_channel_t *c, char *out, size_t size)
+{
+    uint32_t lat = c->location_lat0 | ((uint32_t)c->location_lat1 << 8) | ((uint32_t)c->location_lat2 << 16);
+    uint32_t lon = c->location_lon0 | ((uint32_t)c->location_lon1 << 8) | ((uint32_t)c->location_lon2 << 16);
+    uint32_t metres;
+    uint16_t bearing;
+    char distance[12];
+
+    if (!(c->libre_dmr_flag1 & FLAG1_USE_LOCATION) || (lat == 0) || (lon == 0) ||
+        !position_from_own(fixed24_e5(c->location_lat0, c->location_lat1, c->location_lat2),
+                           fixed24_e5(c->location_lon0, c->location_lon1, c->location_lon2), &metres, &bearing)) {
+        return false;
+    }
+    position_format_metres(distance, sizeof(distance), metres, true);
+    snprintf(out, size, "%s %s", distance, position_direction(bearing));
+    return true;
 }
 
 static void sort_by_distance(void)
@@ -327,6 +371,7 @@ static void keep(uint8_t what)
     temp.mode = channel.mode;
     temp.wide = ((channel.flag4 & FLAG4_BANDWIDTH_25K) != 0);
     temp.dgid = codeplug_ysf_dgid(&channel);
+    temp.group = channel.rx_group_list;
 }
 
 // The channel at the position read again (it may have been edited), with the changes made here for it (temp); another
@@ -365,6 +410,9 @@ static void load(void)
     if (temp.what & TEMP_DGID) {
         codeplug_set_ysf_dgid(&channel, temp.dgid);
     }
+    if (temp.what & TEMP_GROUP) {
+        channel.rx_group_list = temp.group;
+    }
 }
 
 // For the channel details: the channel as it is in the codeplug (the changes made with the keys gone), changed there
@@ -380,8 +428,7 @@ codeplug_channel_t *channel_screen_edit(void)
 
 static scan_kind_t scan_kind(void)
 {
-    return (channel.mode == CODEPLUG_MODE_DMR) ? SCAN_DMR : (channel.mode == CODEPLUG_MODE_P25) ? SCAN_P25
-         : (channel.mode == CODEPLUG_MODE_NXDN) ? SCAN_NXDN : SCAN_ANALOG;
+    return scan_kind_of(channel.mode);
 }
 
 static uint32_t scan_dwell(void)
@@ -389,12 +436,41 @@ static uint32_t scan_dwell(void)
     return scan_dwell_ms(scan_kind());
 }
 
+// The "all channels" scan with zones chosen (scan_zones.c, #586): the channels of those zones, by number - 1
+static uint8_t scan_members[CODEPLUG_CHANNELS_MAX / 8];
+static bool scan_members_on;
+
+static void scan_members_build(void)
+{
+    static codeplug_zone_t z; // 176 bytes: not on the UI task's stack
+
+    scan_members_on = (zone.index < 0) && (scan_zones_count() > 0);
+    if (!scan_members_on) {
+        return;
+    }
+    memset(scan_members, 0, sizeof(scan_members));
+    for (int i = 0; i < (codeplug_zone_count() - 1); i++) { // the last one is "all channels"
+        if (!codeplug_get_zone(i, &z) || !scan_zones_has(z.index)) {
+            continue;
+        }
+        for (int k = 0; k < z.channel_count; k++) {
+            int n = z.channels[k];
+
+            if ((n >= 1) && (n <= CODEPLUG_CHANNELS_MAX)) {
+                scan_members[(n - 1) / 8] |= (uint8_t)(1u << ((n - 1) % 8));
+            }
+        }
+    }
+}
+
 static bool scan_skipped(int at)
 {
     int number = zone_channel(at);
     codeplug_channel_t c;
 
-    if ((number == 0) || !codeplug_get_channel(number, &c) ||
+    if ((number == 0) ||
+        (scan_members_on && !((scan_members[(number - 1) / 8] >> ((number - 1) % 8)) & 1)) || // not a chosen zone's
+        !codeplug_get_channel(number, &c) ||
         (c.flag4 & ((zone.index >= 0) ? FLAG4_ZONE_SKIP : FLAG4_ALL_SKIP))) {
         return true;
     }
@@ -425,6 +501,7 @@ static void scan_begin(int direction)
         return;
     }
     scan.direction = (int8_t)direction;
+    scan_members_build();
     at = scan_next();
     if (at < 0) {
         ui_key_beep(SOUND_ERROR);
@@ -436,7 +513,40 @@ static void scan_begin(int direction)
         position = at; // starts on a channel it scans
         load();
     }
+    priority_at = -1;
+    priority_back = -1;
+    priority_ms = systime_get_ms();
+    for (int i = 0, number = scan_priority_channel(); (number != 0) && (i < zone_size()); i++) {
+        if ((zone_channel(i) == number) && !scan_skipped(i)) {
+            priority_at = i;
+            break;
+        }
+    }
     scan_start(&scan, scan_dwell(), direction);
+}
+
+// Where the scan goes from a channel without a signal: the priority channel when its time came, else at (-1: none)
+static int priority_step(int at)
+{
+    uint32_t now = systime_get_ms();
+
+    if (priority_back >= 0) { // back from a look
+        at = priority_back;
+        priority_back = -1;
+        return scan_skipped(at) ? scan_next() : at;
+    }
+    if ((priority_at < 0) || (at < 0) || (at == priority_at) || (position == priority_at)) {
+        if ((at == priority_at) || (position == priority_at)) {
+            priority_ms = now; // passed it anyway
+        }
+        return at;
+    }
+    if ((now - priority_ms) < PRIORITY_EVERY_MS) {
+        return at;
+    }
+    priority_ms = now;
+    priority_back = at;
+    return priority_at;
 }
 
 // On the timer while scanning; true: redraw
@@ -448,7 +558,7 @@ static bool scan_step(void)
     if (!scan_tick(&scan, scan_kind())) {
         return was_active && !scan.active; // stopped (stop mode)
     }
-    at = scan_next();
+    at = priority_step(scan_next());
     if (at < 0) {
         scan_stop(&scan);
         return true;
@@ -644,6 +754,28 @@ static void squelch_step(int direction)
     }
 }
 
+// The TG list key (group_pick.c): the TG list for now, as the other key changes; the TG and timeslot picked on the
+// channel give way to it (its own contact again, as a VFO's after a TG list change, #516)
+static void set_group(uint8_t number)
+{
+    if (has_channel && (channel.rx_group_list != number)) {
+        channel.rx_group_list = number;
+        keep(TEMP_GROUP);
+        tx_target_channel_forget();
+    }
+}
+
+// The number on the TG line: TG / PC n; a receive-only channel on its TG list alone (tx_target_t list_only, #459):
+// TG None, the list's name before it
+static void target_number(char *out, size_t size, bool pc, uint32_t number)
+{
+    if (target.list_only) {
+        snprintf(out, size, "%s %s", text(TEXT_TG), text(TEXT_NONE));
+    } else {
+        snprintf(out, size, "%s %lu", text(pc ? TEXT_PC : TEXT_TG), (unsigned long)number);
+    }
+}
+
 // SK2 while a call is shown: transmit to its TG (a private call: to the caller) on its timeslot
 static void reply_to_call(void)
 {
@@ -684,7 +816,7 @@ static bool do_action(keymap_action_t action)
             if (channel.mode == CODEPLUG_MODE_YSF) {
                 number_entry_open_dgid(codeplug_ysf_dgid(&channel), set_dgid); // YSF has no TG: its DG-ID
             } else if (channel.mode == CODEPLUG_MODE_DSTAR) {
-                // D-STAR: no TG; YOUR is in the D-STAR settings (the CPS)
+                ui_push(&pick_list_screen, (void *)&dstar_your_list); // D-STAR has no TG: YOUR (#524)
             } else {
                 ui_push(&number_entry_screen, analog ? NUMBER_ENTRY_DTMF : NUMBER_ENTRY_TX_TARGET);
             }
@@ -703,7 +835,8 @@ static bool do_action(keymap_action_t action)
                 tx_target_toggle_timeslot(&channel);
                 compute_radio_channel();
                 ui_key_beep((radio_ch.flag2 & FLAG2_TIMESLOT_2) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY); // back to TS1
-            } else if (channel.mode == CODEPLUG_MODE_FM) { // AM and SSB have their own filters
+            } else if ((channel.mode == CODEPLUG_MODE_FM) || (channel.mode == CODEPLUG_MODE_AM)) {
+                // SSB has its own filter
                 channel.flag4 ^= FLAG4_BANDWIDTH_25K;
                 keep(TEMP_WIDE);
                 ui_key_beep((channel.flag4 & FLAG4_BANDWIDTH_25K) ? SOUND_KEY_FIRST_ITEM : SOUND_KEY);
@@ -767,6 +900,15 @@ static bool do_action(keymap_action_t action)
         case KEYMAP_P25_HOLD:
             (void)lockouts_hold_followed_group();
             return true;
+        case KEYMAP_TG_LIST:
+            if (has_channel) {
+                (void)group_pick_open(channel.mode, channel.rx_group_list, set_group);
+            }
+            return false;
+        case KEYMAP_DUAL_WATCH: // on: its screen over this one, this channel its selected path (off: dual_watch.c)
+            dual_watch_set(true);
+            (void)dual_watch_show();
+            return false;
         case KEYMAP_MONITOR:
         case KEYMAP_MONITOR_HOLD: {
             bool on = (action == KEYMAP_MONITOR) ? !radio_monitoring() : keymap_held();
@@ -870,6 +1012,8 @@ static bool handle_key(const ui_event_t *ev)
     }
     if (action != KEYMAP_NONE) {
         direct_channel = 0;
+        green_down = green_down && (ev->key != UI_KEY_GREEN); // the shortcut's key: not the menu or the VFO on its
+        red_down = red_down && (ev->key != UI_KEY_RED);       // release (SK2 + the right key)
         return do_action(action);
     }
     if (quick_keys_home(ev)) {
@@ -1065,6 +1209,7 @@ static void draw(void)
     char line[24];
     char cc_text[20];
     char detail[24];
+    char dist_text[16];
     char squelch[24];
     scan_card_t scan_card;
     char scan_title[32];
@@ -1076,10 +1221,13 @@ static void draw(void)
     m17_call_t m17;
     ysf_call_t ysf;
     dstar_call_t dstar;
+    mdc_rx_call_t mdc;
+    mdc_rx_dtmf_t dtmf;
+    tetra_result_t tetra;
 
     if ((channel.mode == CODEPLUG_MODE_DMR) && frame_dmr_call(&call)) {
         format_names(zone_text, sizeof(zone_text), name, sizeof(name));
-        qso_panel_draw(&call, name, codeplug_colour_code(&channel), power_text());
+        qso_panel_draw(&call, name, power_text());
         return;
     }
     if ((channel.mode == CODEPLUG_MODE_P25) && frame_p25_call(&p25) && p25.src_known) {
@@ -1107,6 +1255,21 @@ static void draw(void)
         qso_panel_draw_dstar(&dstar, name, power_text());
         return;
     }
+    if ((channel.mode == CODEPLUG_MODE_TETRA) && frame_tetra_cell(&tetra)) {
+        format_names(zone_text, sizeof(zone_text), name, sizeof(name));
+        qso_panel_draw_tetra(&tetra, name);
+        return;
+    }
+    if ((channel.mode == CODEPLUG_MODE_FM) && frame_mdc_call(&mdc)) {
+        format_names(zone_text, sizeof(zone_text), name, sizeof(name));
+        qso_panel_draw_mdc(&mdc, (channel.flag4 & FLAG4_BANDWIDTH_25K) != 0, name, power_text());
+        return;
+    }
+    if ((channel.mode == CODEPLUG_MODE_FM) && frame_dtmf(&dtmf)) {
+        format_names(zone_text, sizeof(zone_text), name, sizeof(name));
+        qso_panel_draw_dtmf(dtmf.symbols, (channel.flag4 & FLAG4_BANDWIDTH_25K) != 0, name, power_text());
+        return;
+    }
     meter.active = true;
     meter.open = frame_receiving();
     s_meter_set_signal(&meter, frame_signal_dbm());
@@ -1130,16 +1293,14 @@ static void draw(void)
     // 5 decimals as the VFO's (the large ones: the last two small, freq_text.h); "MHz": channel_panel.c
     snprintf(freq, sizeof(freq), "%lu.%05lu", (unsigned long)(radio_ch.rx_freq / 100000),
              (unsigned long)(radio_ch.rx_freq % 100000));
-    if (codeplug_channel_rx_only(&radio_ch)) {
-        snprintf(tx_freq, sizeof(tx_freq), "--");
-    } else {
-        snprintf(tx_freq, sizeof(tx_freq), "%lu.%05lu", (unsigned long)(radio_ch.tx_freq / 100000),
-                 (unsigned long)(radio_ch.tx_freq % 100000));
-    }
+    snprintf(tx_freq, sizeof(tx_freq), "%lu.%05lu", (unsigned long)(radio_ch.tx_freq / 100000),
+             (unsigned long)(radio_ch.tx_freq % 100000));
     panel.zone = zone_text;
     panel.name = name;
     panel.frequency = freq;
-    panel.tx_frequency = tx_freq;
+    // receive only: no TX row, its room to the callers or the name (#648); the bottom bar says "Rx only"
+    panel.tx_frequency = codeplug_channel_rx_only(&radio_ch) ? NULL : tx_freq;
+    panel.own_position = extra_option(EXTRA_OPTION_OWN_POSITION); // the own GPS position, over the callers
     // rows hidden by the display options: their room goes to the name (channel_panel.c)
     if (extra_option(EXTRA_OPTION_HIDE_FREQUENCY)) {
         panel.removed |= CHANNEL_PANEL_FREQUENCIES;
@@ -1158,8 +1319,7 @@ static void draw(void)
 
             panel.line_icon = pc ? ICONS_CONTACT : ICONS_TALKGROUP;
             panel.line_text = target.name;
-            snprintf(detail, sizeof(detail), "%s %lu", text(pc ? TEXT_PC : TEXT_TG),
-                     (unsigned long)(target.id & CODEPLUG_CONTACT_ID_MAX));
+            target_number(detail, sizeof(detail), pc, target.id & CODEPLUG_CONTACT_ID_MAX);
             if (strcmp(detail, target.name) != 0) {
                 panel.line_detail = detail;
             }
@@ -1180,7 +1340,7 @@ static void draw(void)
         panel.line_right = cc_text;
         if (target.id != 0) {
             panel.line_text = target.name;
-            snprintf(detail, sizeof(detail), "%s %lu", text(TEXT_TG), (unsigned long)(target.id & 0xFFFF));
+            target_number(detail, sizeof(detail), false, target.id & 0xFFFF);
             if (strcmp(detail, target.name) != 0) {
                 panel.line_detail = detail;
             }
@@ -1196,7 +1356,7 @@ static void draw(void)
         panel.line_right = cc_text;
         if (target.id != 0) {
             panel.line_text = target.name;
-            snprintf(detail, sizeof(detail), "%s %lu", text(pc ? TEXT_PC : TEXT_TG), (unsigned long)(target.id & 0xFFFF));
+            target_number(detail, sizeof(detail), pc, target.id & 0xFFFF);
             if (strcmp(detail, target.name) != 0) {
                 panel.line_detail = detail;
             }
@@ -1220,11 +1380,17 @@ static void draw(void)
         bottom.mode = "YSF";
         bottom.item2 = "12.5K";
     } else if (channel.mode == CODEPLUG_MODE_DSTAR) {
-        // D-STAR: every call received (dstar_radio.h)
+        // D-STAR: every call received (dstar_radio.h), YOUR as sent beside
         panel.line_icon = ICONS_TALKGROUP;
         panel.line_text = text(TEXT_ALL);
+        panel.line_right = dstar_radio_your();
         bottom.mode = "D-STAR";
         bottom.item2 = "12.5K";
+    } else if (channel.mode == CODEPLUG_MODE_TETRA) {
+        // receive only: no cell followed yet (the cell's panel once there is, qso_panel_draw_tetra())
+        panel.line_text = text(TEXT_TETRA_SEARCHING);
+        bottom.mode = "TETRA";
+        bottom.item2 = "25K";
     } else {
         uint16_t tone = (channel.rx_tone != CODEPLUG_CSS_NONE) ? channel.rx_tone : channel.tx_tone;
 
@@ -1234,7 +1400,7 @@ static void draw(void)
             panel.line_text = line;
         }
         bottom.mode = codeplug_mode_name(channel.mode);
-        bottom.item2 = (((channel.mode == CODEPLUG_MODE_FM) && (channel.flag4 & FLAG4_BANDWIDTH_25K)) ? "25K" : "12.5K");
+        bottom.item2 = (codeplug_channel_wide(&channel) ? "25K" : "12.5K");
         if (codeplug_mode_is_ssb(channel.mode)) {
             bottom.item2 = "3K";
         }
@@ -1293,6 +1459,10 @@ static void draw(void)
             panel.recent_when[i] = recent_when[i];
         }
         panel.recent_count = recent_found;
+    }
+
+    if (extra_option(EXTRA_OPTION_SHOW_CHANNEL_DIST) && format_channel_distance(&channel, dist_text, sizeof(dist_text))) {
+        panel.line_distance = dist_text;
     }
 
     bottom.item1 = power_text();

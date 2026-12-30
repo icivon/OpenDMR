@@ -97,8 +97,23 @@ MMDVMHost、MMDVM、DSDcc 等开源实现只读了事实（数值、表格、帧
 - **发射（信标）**：APRS 的「发送方式」选 `YSF` 或 `全部` 时，SK1+3 / 自动 / PTT 在 YSF 信道上发一段不带语音的位置（DN，FT=7，两个周期），由 MMDVM/YSFGateway 按它的 APRS 设置上传；发送中按 PTT 会立即停下，改发话音。和呼叫里的 `YSF` 开关独立。`全部` = AFSK + 信道自己的数字方式（YSF 信道就是 YSF，DMR 信道就是 LRRP），一个信道不能同时发 DMR 和 YSF。
 - 格式见 [facts.md](facts.md) 第 4.3 节；来源是 YSFGateway `GPS.cpp`（g4klx）和 urfd-ng `YSFGps.cpp`，用真实捕获测了解码。**还没有和真八重洲电台空中互通**。
 
+## VW（全速率语音，IMBE，#310）
+
+- 每帧 5 个 144 位的 IMBE 帧，纠错、加扰、交织和 P25 一样（[facts.md](facts.md) 4.5）：`ysf_core.c` 按交织表取出，交给
+  p25-core 的 `imbe_decode_frame` / IMBE 解码器；子帧头（FN 0、FT 1）只有第 3、4 个，前面是 CSD3（20 字节长 DCH）。
+- 内存：IMBE 在 P25 overlay 里，和 AMBE 的 overlay 不能同时在。收到 DT=3 的 FICH 时换成 `OVERLAY_YSF_VW`（P25 的代码，
+  只清 IMBE 自己的变量，`ckcpu.ld` `__p25_codec_bss_end`），YSF 接收的状态在上面保留；VW 的解码器 / 编码器在
+  `.ysf_vw_bss`。DN 的 FICH 换回 AMBE。
+- 发射：信道详情 Rate = VW（flag3 0x04）。帧头 DT=3 FT=0；子帧头（CSD3 = 15 个空格 + `*****`，2 个 IMBE 帧）、FN 1 FT 1、
+  之后 FN 0 FT 0，和 FTM-400D 的录音一样；结束帧 FT=0。不带 GPS。
+- 放音：从子帧头开始的通话先放 20 ms 静音（子帧头两帧之后要等 40 ms 才有下一帧，不加时每次通话断一次）。
+- 测试（2026-12-19，COM23 + 热点）：热点发 FTM-400D 的 VW 录音 240 帧、1187 个 IMBE 帧全收全放；我们组的 VW 1182 帧；
+  DN 不变。COM23 发 VW，MMDVMHost 收到帧头，BER 0.1–0.2 %（和 DN 一样）。热点从空闲开始时常丢第一帧：DN 能中途加入，
+  VW 在 MMDVMHost 里没有中途加入（`YSFControl.cpp` processVWData 只在帧头后接收），那时整段收不到；热点已在 YSF
+  模式（比如刚收过 DN）时正常。
+- 电脑上：`ysf/c/ysf_test.exe rx 录音.raw out.pcm` 解 VW 出 8 kHz PCM；`txvw in.pcm out.dibits 呼号` 按固件的顺序组 VW。
+
 ## 还没做
 
-- VW（全速率，IMBE）放音：IMBE 解码器在 P25 overlay 里，和 AMBE overlay 不能同时用；现在只显示呼叫、状态栏 `VW`。
-- CPS 支持 YSF 信道（模式标记 0xA7、DG-ID）；最近通话记录 YSF 呼叫；Wires-X、数据 FR。
+- CPS 里 YSF 信道的 DN / VW；最近通话记录 YSF 呼叫；Wires-X、数据 FR。
 - 和真八重洲电台空中互通（手头没有八重洲电台）；GPS 的发射还没有实测。

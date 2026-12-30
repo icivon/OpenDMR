@@ -69,5 +69,5 @@ English: [roadmap.en.md](roadmap.en.md)
 
 ## 考虑中（需要较多时间和测试设备）
 
-- NXDN96、NXDN 集群和加密
+- NXDN 集群和加密，NXDN96 的 EFR 语音
 - P25 加密（DES / AES）、集群、Phase 2（TDMA）

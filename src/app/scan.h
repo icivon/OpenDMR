@@ -35,14 +35,22 @@
 #include "widgets.h"
 
 // The scan of the channel and VFO screens (uiChannelMode.c / uiVFOMode.c scanning()): the screen steps to the next
-// channel or frequency when told, the scan decides when. A carrier (FM), timeslot sync (DMR) or a data unit (P25)
-// pauses it shortly, a signal heard pauses it the scan delay (pause mode), as long as it is heard (hold mode), or stops
-// it (stop mode). DMR and P25 take longer to find than a carrier: a step stays longer only where the signal strength
-// rose over the noise floor. The screen runs scan_tick() every SCAN_TICK_MS on its timer.
+// channel or frequency when told, the scan decides when. A carrier (FM), timeslot sync (DMR) or a frame decoded (P25,
+// NXDN, M17, YSF, D-STAR) pauses it shortly, a signal heard pauses it the scan delay (pause mode), as long as it is
+// heard (hold mode), or stops it (stop mode). The digital modes take longer to find than a carrier: a step stays
+// longer only where the signal strength rose over the noise floor. The screen runs scan_tick() every SCAN_TICK_MS on its timer.
 
 #define SCAN_TICK_MS 10
 
-typedef enum { SCAN_ANALOG, SCAN_DMR, SCAN_P25, SCAN_NXDN } scan_kind_t;
+typedef enum { SCAN_ANALOG, SCAN_DMR, SCAN_P25, SCAN_NXDN, SCAN_M17, SCAN_YSF, SCAN_DSTAR, SCAN_TETRA } scan_kind_t;
+
+// TETRA (a base station transmits all the time: its signal tells nothing): how long to find the cell or the direct
+// mode transmission (its SYNC), then, on one found, to see a call there. Also the dual watch's dwell. The channel scan
+// leaves a channel without a signal sooner (scan.c TETRA_QUIET_MS)
+#define SCAN_TETRA_LOCK_MS 1200
+#define SCAN_TETRA_CALL_MS 600
+
+scan_kind_t scan_kind_of(int mode); // a channel's CODEPLUG_MODE_x: how the scan finds a signal there
 
 typedef enum {
     SCAN_KEY_NONE,    // not the scan's: the screen handles it
@@ -62,11 +70,12 @@ typedef struct {
     uint32_t due_ms;  // when it moves on
     uint32_t dwell_ms;
     bool waiting;  // a DMR / P25 step kept longer for its signal
-    uint8_t floor; // DMR / P25: the signal strength of the steps without a signal (0: not known yet)
+    uint8_t floor; // DMR / P25 / TETRA: the signal strength of the steps without a signal (0: not known yet)
     bool star_held; // * pressed on a paused one: its release (short) or its long press decides; it stays there
     bool move_now;  // locked out with *, UP / DOWN or the knob: on at once, whatever the signal does
     bool stopped;   // stop mode stopped it on a signal: its card stays, UP / DOWN / the knob scan again
     uint8_t view;   // what its card showed last (scan_view_changed())
+    bool threshold; // the VFO scan's: a signal under scan_threshold() is not one (the channel scan takes any, #649)
 } scan_t;
 
 // Nuisance delete: the channels (their numbers) and VFO frequencies skipped with * while a scan stood on them; left
@@ -113,9 +122,9 @@ scan_key_t scan_key(scan_t *scan, const ui_event_t *ev);
 // The knob, as UP / DOWN: SCAN_KEY_USED (on that way now), SCAN_KEY_AGAIN, or SCAN_KEY_NONE (not scanning: the screen's)
 scan_key_t scan_rotary(scan_t *scan, int steps);
 
-// The signal threshold (dBm; 0: none): a signal weaker than it doesn't stop the scan. LEFT / RIGHT change it while the
-// scan's page shows (scan_key()), in THRESHOLD_STEP dB from SCAN_THRESHOLD_LOW (LEFT under it: none) to
-// SCAN_THRESHOLD_HIGH; kept in our options when the scan ends
+// The VFO scan's signal threshold (dBm; 0: none; scan_t.threshold): a signal weaker than it doesn't stop that scan.
+// UP / DOWN change it while the scan's page shows (vfo_screen.c), in THRESHOLD_STEP dB from SCAN_THRESHOLD_LOW (DOWN
+// under it: none) to SCAN_THRESHOLD_HIGH; kept in our options when the scan ends. The channel scan ignores it (#649)
 #define SCAN_THRESHOLD_LOW  (-130)
 #define SCAN_THRESHOLD_HIGH (-50)
 int scan_threshold(void);

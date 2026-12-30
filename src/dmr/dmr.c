@@ -207,11 +207,10 @@ void dmr_modem_calibration(void)
     HRC7000SetDMRModemCalibration();
 }
 
-/* Transmitting (uiTxScreen.c): the engine transmits while trxTransmissionEnabled, from its timeslot interrupts. With
-   the software receiver running (dmr_soft.c) the PTT goes to it: it stops the recording, then has the engine transmit
-   (dmr_engine_transmit()) */
+/* Transmitting (uiTxScreen.c): the PTT goes to the software receiver (dmr_soft.c), which sends the voice. The engine
+   sends the hotspot's calls, while trxTransmissionEnabled, from its timeslot interrupts */
 
-void dmr_engine_transmit(bool on)
+static void dmr_engine_transmit(bool on)
 {
     HRC7000ClearIsWakingState();
     if (on && (settings.location_lat != SETTINGS_UNITIALISED_LOCATION_LAT)) {
@@ -220,17 +219,7 @@ void dmr_engine_transmit(bool on)
     trxTransmissionEnabled = on;
 }
 
-// the engine's receive state from scratch (it stood aside while the software receiver recorded)
-void dmr_engine_resume(void)
-{
-    CPU_SR_ALLOC();
-
-    CPU_CRITICAL_ENTER();
-    HRC7000InitDigital();
-    CPU_CRITICAL_EXIT();
-}
-
-bool dmr_engine_transmitting(void)
+static bool dmr_engine_transmitting(void)
 {
     return trxTransmissionEnabled || trxIsTransmitting;
 }
@@ -239,7 +228,7 @@ void dmr_transmit(bool on)
 {
     if (dmr_soft_running()) {
         dmr_soft_ptt(on);
-    } else {
+    } else if (!on || (settingsUsbMode == USB_MODE_HOTSPOT)) { // the engine has no voice of its own to send
         dmr_engine_transmit(on);
     }
 }
@@ -313,9 +302,33 @@ bool dmr_tg_filter(uint32_t tg_or_pc, uint32_t source)
     return true;
 }
 
+static bool engine_voice_on_air(void)
+{
+    return (slotState >= DMR_STATE_TX_START_1) && (slotState <= DMR_STATE_TX_END_3_DMO);
+}
+
 bool dmr_repeater_failed(void)
 {
     return (HRC7000GetIsWakingState() == WAKING_MODE_FAILED) || dmr_soft_wake_failed;
+}
+
+// The voice is on the air: DMR direct mode from the PTT, repeater mode once the repeater answered and the
+// transmitter keyed (not while the wake-up frames are sent)
+bool dmr_voice_on_air(void)
+{
+    if (dmr_soft_running()) {
+        return dmr_soft_voice_on_air();
+    }
+    return engine_voice_on_air();
+}
+
+// A wake-up sent, no answer yet (a repeater already on the air needs none)
+bool dmr_repeater_waking(void)
+{
+    if (dmr_soft_running()) {
+        return dmr_soft_waking();
+    }
+    return HRC7000GetIsWakingState() == WAKING_MODE_WAITING;
 }
 
 bool dmr_repeater_mode(void)
@@ -323,11 +336,13 @@ bool dmr_repeater_mode(void)
     return currentRadioDevice->trxDMRModeTx == DMR_MODE_RMO;
 }
 
-// In software only (dmr_soft.c): the engine's transmission (dmr_soft_tx 0) has no beep
+// In software only (dmr_soft.c)
 void dmr_repeater_answer_beep(bool on)
 {
     dmr_soft_answer_beep = on;
 }
+
+static volatile bool data_by_engine; // the last data burst's way: whose failure counts (a cancel sets the engine's flag)
 
 // A data transmission (dmr_data.h): in software (dmr_soft.c) while the software receiver runs, else by the engine
 // (12 bursts at most)
@@ -338,6 +353,7 @@ bool dmr_data_send(const dmr_data_tx_t *tx)
     uint8_t payloads[DMR_DATA_BURSTS_MAX][12];
 
     if (dmr_soft_send_data(tx)) {
+        data_by_engine = false;
         return true;
     }
     if (dmr_soft_running() || (tx->count > DMR_DATA_BURSTS_MAX)) {
@@ -348,7 +364,8 @@ bool dmr_data_send(const dmr_data_tx_t *tx)
         lengths[i] = tx->burst[i].length;
         memcpy(payloads[i], tx->burst[i].payload, tx->burst[i].length);
     }
-    return HRC7000SendDataBursts(types, lengths, payloads, tx->count);
+    data_by_engine = HRC7000SendDataBursts(types, lengths, payloads, tx->count);
+    return data_by_engine;
 }
 
 bool dmr_data_busy(void)
@@ -358,7 +375,7 @@ bool dmr_data_busy(void)
 
 bool dmr_data_failed(void)
 {
-    return dmr_soft_data_failed() || HRC7000DataBurstsFailed();
+    return data_by_engine ? HRC7000DataBurstsFailed() : dmr_soft_data_failed();
 }
 
 void dmr_data_cancel(void)
@@ -368,14 +385,14 @@ void dmr_data_cancel(void)
 }
 
 bool dmr_aprs_send_position(int32_t latitude_e7, int32_t longitude_e7, uint16_t speed_knots, uint16_t course,
-                            uint32_t destination, uint32_t source)
+                            int16_t height_m, uint32_t destination, uint32_t source)
 {
     // Off the stack: 34 bursts (477 B) overflowed the radio task's 1 KB when the APRS beacon sent one, its handle
     // below the stack overwritten, the next wake of the task a misaligned access: the radio restarted, sent the auto
     // beacon again at once, and so on. Only the radio task (and the test link) build positions.
     static aprs_dmr_tx_t tx;
 
-    return aprs_dmr_build_position(latitude_e7, longitude_e7, speed_knots, course, destination, source, &tx) &&
+    return aprs_dmr_build_position(latitude_e7, longitude_e7, speed_knots, course, height_m, destination, source, &tx) &&
            dmr_data_send(&tx);
 }
 
@@ -538,7 +555,7 @@ static const char *caller_text(uint32_t source)
 
 // An LC of the call (the engine's, or the software receiver's): a voice call's caller and destination to the last
 // heard list and the UI, a talker alias block, a GPS position
-static void take_lc(const volatile uint8_t *lc, uint8_t timeslot)
+static void take_lc(const volatile uint8_t *lc, uint8_t timeslot, uint8_t cc)
 {
     if ((lc[0] == FLCO_GROUP) || (lc[0] == FLCO_PRIVATE)) {
         uint32_t source = ((uint32_t)lc[6] << 16) | ((uint32_t)lc[7] << 8) | lc[8];
@@ -554,6 +571,7 @@ static void take_lc(const volatile uint8_t *lc, uint8_t timeslot)
             call.source = source;
             call.tg_or_pc = tg_or_pc;
             call.timeslot = timeslot;
+            call.cc = cc;
             call_shown = true;
             // shown: the engine's QSO timeout sets it back to the default screen at the end of the call (the
             // main firmware's UI sets it when it draws the caller)
@@ -578,16 +596,16 @@ static void take_lc(const volatile uint8_t *lc, uint8_t timeslot)
 }
 
 // the software receiver's: an LC of the call shown again (every embedded LC) changes nothing
-void dmr_lc_heard(const uint8_t lc[9], uint8_t timeslot)
+void dmr_lc_heard(const uint8_t lc[9], uint8_t timeslot, uint8_t cc)
 {
     if (call_shown && ((lc[0] == FLCO_GROUP) || (lc[0] == FLCO_PRIVATE))) {
         uint32_t source = ((uint32_t)lc[6] << 16) | ((uint32_t)lc[7] << 8) | lc[8];
         uint32_t tg_or_pc = ((uint32_t)lc[0] << 24) | ((uint32_t)lc[3] << 16) | ((uint32_t)lc[4] << 8) | lc[5];
-        if ((source == call.source) && (tg_or_pc == call.tg_or_pc) && (timeslot == call.timeslot)) {
+        if ((source == call.source) && (tg_or_pc == call.tg_or_pc) && (timeslot == call.timeslot) && (cc == call.cc)) {
             return;
         }
     }
-    take_lc(lc, timeslot);
+    take_lc(lc, timeslot, cc);
 }
 
 // A position a data packet carried (an LRRP report, dmr_soft.c), taken as a text message is: to us, or to a talk group
@@ -712,7 +730,9 @@ void dmr_after_tick(void)
         if (HRC7000GetReceivedTgOrPcId() == 0) {
             // nothing
         } else {
-            take_lc(lc, (uint8_t)((dmrMonitorCapturedTS != -1) ? dmrMonitorCapturedTS : trxGetDMRTimeSlot()));
+            // the chip's colour code: the one it locked on with the CC filter off (hr_c7000.c)
+            take_lc(lc, (uint8_t)((dmrMonitorCapturedTS != -1) ? dmrMonitorCapturedTS : trxGetDMRTimeSlot()),
+                    (uint8_t)trxGetDMRColourCode());
         }
     }
     if (uiDataGlobal.displayQSOState != qso_state) {

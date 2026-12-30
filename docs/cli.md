@@ -56,14 +56,15 @@ r.mode('vfo')                         # the home screen in VFO mode ('channel'),
 |---|---|---|
 | `version` | `proto=` `git=` `build=` | The protocol and the firmware build |
 | `help [GROUP]` | names | The command names (no usage text in the firmware: this page is the usage) |
-| `state [GROUP]` | key=value | All groups, or one: `ui`, `channel`, `dual`, `radio`, `aprs`, `sms`, `reset`, `counters` |
+| `state [GROUP]` | key=value | All groups, or one: `ui`, `channel`, `dual`, `radio`, `aprs`, `sms`, `call`, `ysf`, `sstv`, `acars`, `weather`, `reset`, `counters` |
 | `set [vfo=A\|B] KEY=VALUE ...` | ok | The VFO or channel shown, or (`vfo=`) that VFO whatever is shown; see below |
 | `dual on\|off` | ok | The dual watch on or off, as the editing screen's Dual watch tile does it (on: shown over the home screen) |
 | `key NAME[+NAME] [press\|release\|long]` | ok | A key. NAME: `green red up down left right star hash 0`-`9 sk1 sk2 ptt`; `sk1+star` is star with SK1 held; no kind: pressed and released |
 | `knob STEPS` | ok | The knob turned, + clockwise (-100 .. 100) |
 | `ptt on\|off` | ok | The PTT pressed or released: the press or release event straight into the UI queue |
 | `ptt press\|release` | ok | The PTT held down or let go as the button itself (without the PTT line's debounce, and also while the cable link is busy): the input task scans it with the keys (within 10 ms), so it gives the long press, the repeats while held, the VOX and the idle timers as the button does. `ptt off`, or the button pressed or let go, ends a `press` too. A script that dies leaves the PTT held, as with `ptt on`: the channel's TOT, when it has one, ends the transmission |
-| `power off` | ok / `refused` | Saved as at power off (the input task saves the settings and what the screens keep), then dark as after Auto Power Off: the knob is on, so the power stays on until it is turned off. Send only `reboot` after it (from 2 s on, the stall monitor also answers the cable, from its interrupt). A firmware where Auto Power Off doesn't stay off does the same here: the watchdog resets the radio about 8 s later (the start screen at about 10 s). `refused` while transmitting; a transmission that starts before the radio goes dark is ended as it goes dark |
+| `power off` | ok / `refused` | Saved as at power off (the input task saves the settings and what the screens keep), then dark: the knob is on, so the power stays on until it is turned off. Send only `reboot` after it (from 2 s on, the stall monitor also answers the cable, from its interrupt). A firmware where Auto Power Off doesn't stay off does the same here: the watchdog resets the radio about 8 s later (the start screen at about 10 s). `refused` while transmitting; a transmission that starts before the radio goes dark is ended as it goes dark |
+| `sleep` | ok | The auto sleep now (the input task at its next check, within a second): screen, receiver, GPS and FM radio off. A key or the knob wakes the radio, and so does `key` / `knob` / `ptt` from the cable (that event does nothing else) |
 | `redraw` | ok | The screen drawn again (`tools/debug/fshot.py` uses it per strip) |
 | `notice LINE1 [LINE2] [KIND] [SECONDS]` | ok | A notice bubble: text ids (`src/ui/text/text.h` order), KIND `info tx ok error mail lock`, 3 s by default |
 | `aprs beacon [FREQ [frame [FLAGS]]]` | ok / `refused` | A test APRS beacon (400 bits of HDLC flags; `frame`: a whole APRS frame from the radio's name, for the receiver's tests, after FLAGS flags, 1 to 64, default 32) on the channel, or on FREQ (10 Hz) |
@@ -73,7 +74,14 @@ r.mode('vfo')                         # the home screen in VFO mode ('channel'),
 | `aprs via afsk\|dmr\|both` | ok | Where positions go (**written to flash**) |
 | `sms format N` | ok | The DMR text messages' format, `dmr_sms.h` (**written to flash**) |
 | `sms send ID group\|private TEXT...` | ok / `refused` | A text message on the channel now |
+| `sms call CALL TEXT...` | ok / `refused` | A text message to a callsign: M17 (`-` for all), APRS on an FM channel with APRS |
+| `call alert ID`, `call check ID` | ok / `refused` | A DMR call alert or radio check to a radio, on the DMR channel now; how it went: `state call` |
+| `call answer on\|off` | ok | DMR call alerts and radio checks answered (**written to flash**) |
 | `data MS [fail]` | ok / `refused` | A test data burst through the radio task (no DMR engine, no RF): "sent" for MS, or failing |
+| `sstv rx on\|off` | ok | The SSTV receiver on any FM channel (the APRS receiver's recording), each image into the flash as a new one (the oldest replaced when the area is full); in RAM |
+| `sstv send rx\|tx` | ok / `refused` | The image received last or the one to send, sent on the FM channel now (keys up, plain FM with the channel's CTCSS / DCS); `refused`: sending already; error `no image`: none received. How it went: `state sstv` |
+| `sstv stop` | ok | The sending ended (the transmitter off) |
+| `sstv uplink FREQ` | ok | While transmitting FM: the carrier moved to FREQ (10 Hz, within 50 kHz of the channel's) without ending the transmission, as the SSTV page does it for a satellite's uplink Doppler (the carrier drops some 0.35 ms); ignored otherwise |
 | `ssb tone HZ1 HZ2 usb\|lsb PEAK` | ok / `refused` | Test: an FM transmission (`ptt on`) goes on as SSB of one tone (HZ2 0) or two, the envelope's peak PEAK % (1 - 100) of the PA curve's top (`src/services/ssb_tx.c`); refused: not transmitting, already on |
 | `ssb env LO HI HZ` | ok / `refused` | Test of the PA path, while transmitting FM: the frequency fixed, the PA drive a square wave between LO and HI (0 - 4095) at HZ |
 | `ssb wave usb\|lsb PEAK` | ok / `refused` | Test, while transmitting FM: two synthetic vowels (125 and 173.9 Hz) through the mic's path (FIR, AGC) as SSB, the envelope's peak PEAK % |
@@ -122,16 +130,16 @@ set mode=FM rx_tone=88.5 tx_tone=D023N power=1 sql=5 bw=12.5
 | Key | Values |
 |---|---|
 | `rx`, `tx` | 10 Hz units (43350000 = 433.500 MHz), in the radio's bands |
-| `mode` | `FM DMR AM USB LSB P25 NXDN M17 YSF D-STAR` |
+| `mode` | `FM DMR AM USB LSB P25 NXDN M17 YSF D-STAR TETRA` |
 | `ts` | 1, 2 |
 | `power` | 0 .. 10: the power levels, 0 the master's (the settings' power) |
 | `sql` | 0 .. 21 |
 | `bw` | `12.5`, `25` |
-| `rx_tone`, `tx_tone` | `none`, CTCSS `88.5`, DCS `D023N` / `D023I` |
+| `rx_tone`, `tx_tone` | `none`, CTCSS `88.5`, DCS `D023N` / `D023I`; `rx_tone` also `1050`, `1750` (alarm tones) |
 | `cc` | DMR colour code 0 .. 15 |
 | `nac` | P25 NAC, hex, 0 .. FFF |
 | `ran` | NXDN RAN 0 .. 63 |
-| `rate` | NXDN only: `48` (NXDN48), `96` (NXDN96, received only) |
+| `rate` | NXDN only: `48` (NXDN48), `96` (NXDN96) |
 | `can` | M17 CAN 0 .. 15 |
 | `dgid` | YSF DG-ID 0 .. 99 |
 
@@ -150,12 +158,15 @@ set mode=FM rx_tone=88.5 tx_tone=D023N power=1 sql=5 bw=12.5
 | Group | Keys |
 |---|---|
 | `ui` | `screen` (vfo, channel, list, channel_grid (the editing screen: `row` the tile, `value` its value), channel_value, ... other), a list's `title sel count row value`, `home` (vfo / channel) |
-| `dual` | `dual` (on / off), `dual_path1` `dual_path2` (A, B: the VFOs; else the channel's number), `dual_selected`, `dual_current` and `dual_tx` (1 / 2: the selected path, the one on the radio now, the one the PTT would transmit on), `dual_state` (watching, checking, receiving, hang) |
-| `channel` | VFO: `vfo rx tx mode scan`; channel: `channel name rx tx mode zone scan` (as stored); `use` (mode ts sql power bw tg in use); `on_rx on_tx on_name on_mode`: the channel the radio is on, key and `set` changes included, with its mode's value (`DMR cc=1`, `P25 NAC 293`, `NXDN ran=1 rate=48`, `M17 can=0`, `YSF dgid=0`, `FM rx_tone=none tx_tone=none`) |
+| `dual` | `dual` (on / off), `dual_path1` `dual_path2` (A, B: the VFOs; else the channel's number), `dual_selected`, `dual_current` and `dual_tx` (1 / 2: the selected path, the one on the radio now, the one the PTT would transmit on), `dual_state` (watching, checking, receiving, hang), `dual_last1` `dual_last2` (the last call on each path's card: its time (before today its date, `12-25`) and the caller, empty when not known; `none`) |
+| `channel` | VFO: `vfo rx tx mode scan`, and `scan_found` (frequency in 10 Hz, dBm, what it is) once the scan identified a signal; channel: `channel name rx tx mode zone scan` (as stored); `use` (mode ts sql power bw tg in use); `on_rx on_tx on_name on_mode`: the channel the radio is on, key and `set` changes included, with its mode's value (`DMR cc=1`, `P25 NAC 293`, `NXDN ran=1 rate=48`, `M17 can=0`, `YSF dgid=0`, `FM rx_tone=none tx_tone=none`) |
 | `radio` | `receiving transmitting radio dbm signal noise lockouts rf_lock rf_chip rf_name rf_on_air` |
 | `aprs` | `aprs_via aprs_gateway aprs_flags aprs_lat aprs_lon` |
-| `sms` | `sms_format` |
+| `sms` | `sms_format`, `sms_mode` (channel's mode for messages, -1 none), `sms_state` (0 sending .. 3 failed), `sms_inbox`, `sms_outbox`, `sms_unread` |
 | `ysf` | `ysf_active ysf_src ysf_dst ysf_dgid ysf_has_location ysf_lat ysf_lon`: the last YSF call (the fields stay after it ends), its position from the DT fields |
+| `sstv` | `sstv_rx`: wanted (1 / 0), state (0 off, 1 listening, 2 receiving), mode (`sstv_modes.h` order), frames decoded/stored/of all, sync %, offset Hz, images begun, frames dropped; `sstv_tx`: state (0 idle, 1 keying, 2 sending), last result (0 done, 1 cancelled, 2 no image, 3 refused), mode, frames sent/of all, frames late, sendings begun; `sstv_images`: the received images the flash holds; `sstv_slot_rx` `sstv_slot_tx`: the one received last and the one to send: valid, mode (-1 none), frames written/of all, end mark (0 complete, 15 ended early, 255 open) |
+| `acars` | `acars_rx`: running (1 / 0), since it started: messages begun, good, of them corrected, damaged, lost before they were stored; `acars_cpu`: halves of 6.67 ms, the microseconds they took, the longest one, samples lost; `acars_kept`: the messages in the flash; `acars_last`: the newest one: its number, frequency, dBm, registration, flight, label, length of the text |
+| `weather` | `weather_alarm`: how long the alarm tone has been there (ms), its squelch open (1 / 0), SAME headers and ends of messages heard since the power on; `weather_kept`: the alerts kept; `weather_last`: the newest one: its number, the frequency (10 Hz), dBm, the originator, the event, how many areas, the first, valid for (minutes), the station, how many of the three copies came |
 | `reset` | `reset`: why the radio started: `power_on` (nothing kept in RAM through it), `software` (`reboot`, the CPS's restart), `stall` or `exception` (the watchdog after one), `other` (RAM kept, no mark and no record: a quick power off and on, say). The first start after an update that changes the size of `.bss` reads `power_on` (the kept RAM moves); `reset_record`: for a stall what (1 tick, 2 main task) pc tick task ms, for an exception 0x100 + its number, pc psr lr ms (hex, 0 after the others); `watchdog_resets` since the power on; `uptime_ms` |
 | `counters` | Counted since the start where something is lost, 0 when all went well: `ui_drops` (posts the full UI queue refused; only refused key events are lost: a data change waits for the next one, knob steps are posted again), `flash_timeouts` (a flash erase or program still busy at its time limit), `cable_overruns` `gps_overruns` (times the cable's or the GPS's UART lost bytes, its receive FIFO full: events, not bytes, and a lower bound) |
 

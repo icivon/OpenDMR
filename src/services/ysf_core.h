@@ -64,7 +64,7 @@ void ysf_caller_decode(ysf_caller_t *caller, const uint8_t frame[YSF_FRAME_DIBIT
 typedef enum {
     YSF_RX_NONE,
     YSF_RX_FICH,  // a frame's FICH in (decoded: fich_ok, or guessed within a call): fich, sync_wrong
-    YSF_RX_VOICE, // a V/D frame's voice segment voice_j in: voice[voice_j], voice_err[voice_j]
+    YSF_RX_VOICE, // a voice segment voice_j in: V/D voice[voice_j], voice_err[voice_j]; VW imbe[voice_j]
     YSF_RX_FRAME, // the frame's end: its data channel(s) below (dch_n); a V/D frame's last voice segment (voice_j 4,
                   // voices 5) in with it
     YSF_RX_LOST,  // the frames' sync lost (frames in a row without sync and FICH)
@@ -78,19 +78,23 @@ typedef struct {
     uint8_t misses;     // locked: frames in a row without their sync and FICH
     bool discard;       // the frame being read has no FICH: read to its end (its place kept), dropped
     bool vd;            // the frame being read is V/D (mode 1 or 2): its voice segments decoded as they come
+    bool vw;            // ... is a VW (Voice FR) communication frame: its IMBE frames taken as they come
+    bool vw_sub;        // ... the VW sub-header (FN 0, FT 1): CSD3 in place of the first three IMBE frames
     uint8_t dib[YSF_FRAME_DIBITS];
     // the last frame's results
     bool fich_ok;
     ysf_fich_t fich;
     uint8_t fich_metric; // coded bits the Viterbi went against
     uint8_t sync_wrong;  // dibits of the sync wrong
-    uint8_t dch_n;       // its data channels decoded: 0 (none / VW), 1 (V/D), 2 (HC, TC, data FR)
+    uint8_t dch_n;       // its data channels decoded: 0 (none / VW), 1 (V/D, the VW sub-header's CSD3), 2 (HC, TC,
+                         // data FR)
     bool dch_ok[2];      // their CRC
     uint8_t dch[2][20];  // V/D mode 2: 10 bytes, the others 20
-    uint8_t voices;      // AMBE+2 frames of the frame decoded so far (V/D 1 and 2: 5 at its end), else 0
+    uint8_t voices;      // voice frames of the frame so far (V/D 1 and 2, VW: 5 at its end), else 0
     uint8_t voice_j;     // the voice segment just decoded (YSF_RX_VOICE)
     uint8_t voice[5][9]; // as DMR's 72-bit frames (the vocoder's input)
     uint8_t voice_err[5]; // V/D 2: triplets not unanimous (of 27); V/D 1: Golay corrections
+    uint8_t imbe[5][18]; // VW: the 144-bit IMBE frames, deinterleaved (p25/c/imbe/imbe.h's 18 bytes; not corrected)
     // counters
     uint32_t frames, fich_bad, dch_bad, rep_err, rep_bits, lost;
 } ysf_rx;
@@ -119,6 +123,12 @@ void ysf_vd2_dch(int fn, const char *dst, const char *src, const char *radio_id,
 // ysf_gps.c goes there; FT must be 7 for FN7 to be sent.
 void ysf_vd2_dch_data(int fn, const char *dst, const char *src, const char *radio_id, const uint8_t *dt1,
                       const uint8_t *dt2, uint8_t out[10]);
+// A VW (Voice FR) communication frame: FICH f (fi CC, fn, ft) and five IMBE frames (imbe.h's 18 bytes). The
+// sub-header (fn 0, ft 1) carries CSD3 (20 bytes) and only imbe[3], imbe[4].
+void ysf_tx_vw(const ysf_fich_t *f, const uint8_t csd3[20], const uint8_t imbe[5][18], uint8_t out[YSF_FRAME_DIBITS]);
+// the VW sub-header's CSD3: Rem1 .. Rem3 spaces, Rem4 the radio ID (as an FTM-400D: 15 spaces and its ID)
+void ysf_vw_csd3(const char *radio_id, uint8_t out[20]);
+
 // 10 bytes of a callsign field as text: trailing spaces cut, NUL terminated (out 11 bytes)
 void ysf_callsign(const uint8_t in[10], char out[11]);
 

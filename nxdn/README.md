@@ -13,7 +13,7 @@ OpenDMR 的 NXDN 研究和实现（分支 `feature/nxdn`）。只按公开规范
 | `py/chip.py` | 电台物理层抓到的符号（`p25_phy.py --dibits`，4800 符号/秒）按 NXDN48 分析：每块电平分布、两个采样相位、和发送的帧逐符号比对（`--reference`）、解 LICH / SACCH / VCH |
 | `py/pi.py`、`py/pi_switch.py`、`py/run_alt.py`、`py/sweep.py` | 树莓派热点（Pi-Star + pistar-signal-gen）：ssh 控制（地址、密码只放环境变量 `PISTAR_HOST` / `PISTAR_PASS`）、P25 / NXDN 交替发射、交替发射同时在电台上抓取、增益和频偏扫描 |
 | `py/radio_tx.py`、`py/radio_pair.py`、`py/chip96.py`、`py/patterns.py` | 电台对电台的 NXDN96：固件 `p25_phy_tx_test(..., 1)` 循环发 `p25_phy_tx_loop` 里的符号；先让接收端开始抓、发射时写频线保持安静、发完再读回；按 4800 符号/秒分析；简单图样帧 |
-| `py/tx_test.py`、`py/hs_sweep.py`、`py/hs_trace.py`、`py/hs_compare.py`、`py/tx_level.py`、`c/check_tx.py` | 固件发射的测试：两台电台一发一收看计数器；热点（MMDVMHost 开 NXDN）收我们的信号，扫参数看日志；从 MMDVMHost 的调制解调器跟踪里取帧、找 FSW、和我们发的帧逐比特比；用另一台电台的鉴频器量频偏；电脑上编译固件的发射部分和 `tx.py` 逐符号对比 |
+| `py/tx_test.py`、`py/hs_sweep.py`、`py/hs_trace.py`、`py/hs_compare.py`、`py/tx_level.py`、`c/check_tx.py`、`c/check_cac.py` | 固件发射的测试：两台电台一发一收看计数器；热点（MMDVMHost 开 NXDN）收我们的信号，扫参数看日志；从 MMDVMHost 的调制解调器跟踪里取帧、找 FSW、和我们发的帧逐比特比；用另一台电台的鉴频器量频偏；电脑上编译固件的发射部分和 `tx.py` 逐符号对比；`check_cac.py`：固件的接收部分收集群控制信道（CAC，#774） |
 | `py/sym_errors.py` | 固件接收（`c/test_core.c` 用 `NXDN_DEBUG` 编译，`NXDN_SYM_OUT`）的符号误码：CRC 通过的 SACCH、FACCH1 重新编码就是发的符号，逐个和判决前的软符号比；按发送电平列出判成什么、均值、标准差 |
 | `py/probe_l2.py` | 排查用：各种交织、打孔、抽头顺序的组合，看哪种和录音对得上 |
 | `data/` | 下载的规范 PDF 和录音，**不进仓库**（`.gitignore`）：`spec/NXDN-TS-1-*.pdf`（qsl.net/k/kb9mwr 的镜像）、`iq/NXDN48 IQ.wav`、`iq/NXDN96 IQ.wav`（sigidwiki.com 的 NXDN_IQ.zip） |
@@ -257,7 +257,7 @@ COM22 用 `tap_grab.py` 抓 40 段 256 ms 录音，电脑上 `tap_ber.py`（`nxd
 |---|---|---|
 | 原来（低通 1440 Hz） | 0.67 %，80 帧有错，3 帧错 3 位以上 | 0.82 %，87 帧有错，2 帧 |
 | 每帧按判决重估电平（`fsk4_relevel`） | 0.43 % | 0.68 % |
-| **低通 2000 Hz + 重估电平（现在）** | **0.06 %，9 帧有错** | **0.29 %，44 帧有错，0** |
+| **低通 2000 Hz + 重估电平（到 2026-12-26）** | **0.06 %，9 帧有错** | **0.29 %，44 帧有错，0** |
 
 - 1440 Hz 的低通太窄，码间干扰比放进来的噪声更伤；2400 Hz 以上又变差。
 - DMR / M17 的三抽头均衡在这里更差（系数重新拟合后最多到 0.30 %，低通放宽后就不需要了）；根升余弦（α 0.2、0.35）
@@ -270,6 +270,22 @@ COM22 用 `tap_grab.py` 抓 40 段 256 ms 录音，电脑上 `tap_ber.py`（`nxd
   重估电平 36 个错比特 / 208 帧，低通 2000 + 重估电平 4 个；发射结束后的噪声里偶尔锁上一次、解出两帧乱码（1440 时没有）。
   前两批录音是在 FD6818 被切坏的状态下录的，结论不变。
 
+## NXDN48 的标准波形和匹配滤波（2026-12-26）
+
+- 规范（TS 1-A 3.4、3.5）：发射是根升余弦（α 0.2）× sinc，接收是根升余弦 ÷ sinc，两边合起来符号之间没有干扰。
+- 发射：以前每个符号在调制器的 4800 符号/秒上发两次，匹配接收后的符号误差约 0.33。现在软件按标准成形
+  （`p25_phy_tx_shape()`，38.4 kHz 写进 FM 发射缓冲，`tx_pulse`），实测误差 0.46 → 0.07，99 % 带宽 4.4 → 3.5 kHz。
+- 接收：2000 Hz 低通换成标准的匹配滤波（`rx_filter`）。
+- HackRF 作信号源，COM10 接收，−121 dBm（电台自己的读数，没校准），误码率：
+
+  | 发射波形 | 2000 Hz 低通 | 匹配滤波（现在） |
+  |---|---|---|
+  | 以前 | 2.69 % | 1.51 % |
+  | 标准（现在） | 4.67 % | **0.67 %** |
+
+- 标准波形配以前的低通比旧波形差：还没升级的 OpenDMR 收新的发射，弱信号时会差一些。
+- 原厂 NXDN 电台还没有试过。
+
 ## 固件里的 NXDN96 接收（2026-12-10，商用中继）
 
 - 本地有一个商用 NXDN96 中继（460.500 MHz 下行，DSD+ 能解）。录音：信道切到 M17 模式，读 M17 的原始录音抽头
@@ -280,7 +296,7 @@ COM22 用 `tap_grab.py` 抓 40 段 256 ms 录音，电脑上 `tap_ber.py`（`nxd
 - 固件：`nxdn_core.c` 加了速率参数（`nxdn_rx_init(..., nxdn96)`）：每符号 5/3 个采样，输入滤波用 DMR / P25 同速率的
   根升余弦（`fsk4_rrc_4800`），其余（找同步、定时、解帧）是同一份代码。NXDN48 不变：生成的 NXDN48 信号上新旧代码的输出
   逐比特相同。信道：信道详情的“速率”一项（flag3 0x02，`codeplug_channel_nxdn96()`，#509）；
-  NXDN96 只收（`codeplug_channel_rx_only()`），发射还是 NXDN48 的。
+  NXDN96 当时只收（`codeplug_channel_rx_only()`），发射还是 NXDN48 的（发射见下一节）。
 - 4 段中继录音（−103 dBm，FD6818 用数字模式的 12.5 kHz 带宽），`sym_errors.py` 量 SACCH / FACCH1 的符号误码：
 
   | 接收选项（`nxdn_rx_opt96`） | 符号误码 |
@@ -308,3 +324,32 @@ COM22 用 `tap_grab.py` 抓 40 段 256 ms 录音，电脑上 `tap_ber.py`（`nxd
   `bandwidth()` 数字模式下 wide 就是 25 kHz；NXDN96 不发射，DMR 等其他数字模式不变）。
 - 25 kHz 带宽的 3 段录音上再比接收选项：1 是 1.09 %，1 + 2 是 0.05 %，**1 + 2 + 4 是 0.02 %**（9174 个符号错 2 个），
   NXDN96 用 1 + 2 + 4（`nxdn_rx_opt96` 7）。
+
+## 固件里的 NXDN96 发射（2026-12-19，#372）
+
+- 帧格式照 TS 1-A（9600 EHR 和 4800 EHR 同一种帧：FSW、LICH、SACCH、4 个 VCH）和 sigidwiki 的 NXDN96 直通录音：
+  一帧 40 ms，所以每个语音帧（LICH 0x56）后面跟一个两半都是 VCALL 的 FACCH1 帧（LICH 0x50，超帧 SACCH），SACCH 的 4 段
+  在两种帧里连着数（3、2、1、0）；VCALL / TX_REL 的模式字段是 2（9600 EHR）。开头的 VCALL 帧和结尾的 TX_REL 帧各发两次
+  （录音里也是两次 TX_REL），时长和 NXDN48 的一帧一样，都是 80 ms。
+- 物理层：P25 的发射 FIFO 本来就是 4800 符号/秒，NXDN96 的符号直接放进去（NXDN48 每个发两次）；频偏用 M17 的
+  `nxdn_tx_dev96` 1365（±2400 Hz，同样 4800 符号/秒的 4FSK）。前导按 NXDN48 的长度发（60 ms）。
+- PC：`nxdn/c/test_tx.c ... 96` 用录音的 704 个 AMBE 帧生成一次通话，`tx.py` 的调制（20 dB 信噪比）+ `demod.py 4800` +
+  `frames.py` 解出：语音帧 176、FACCH1 帧 176、非超帧 FACCH1 4；SACCH 356/357、FACCH1 360/362 CRC 对；VCALL 9600 EHR；
+  704 个语音帧 0 纠错。NXDN48 的输出和以前逐符号相同（`check_tx.py`）。
+- 电台对电台（COM10 50 mW 发，COM23 收，433.5 MHz，−107 dBm，6 秒）：153 帧 LICH 全对，SACCH 152、FACCH1 156，
+  语音 VCH 296（发出 74 帧 × 4）全收到。
+- 接收端顺带改了一处：第二个 TX_REL 帧的 SACCH 是对的，通话已经结束，它又开始了一次新通话（喇叭打开、马上关上，
+  `calls` 多一次）。现在带 TX_REL 的帧不再开始通话（`nxdn_radio.c` `release()`）；真 NXDN96 电台也是发两次 TX_REL。
+- 还没做：和真的建伍 / 艾可慕 NXDN96 电台对通；用频谱仪量频偏。
+
+## 找同步提速（2026-12-22，#573）
+
+- 没信号时 NXDN 接收占 CPU 35 %（NXDN48）/ 38 %（NXDN96），DMR 12 %。分开计时：滤波 0.7–1.0 ms、找同步 9–11 ms
+  （每 32 ms 半块）。原因是 `corr()` 每 1/3 采样都完整算一次：10 次三次插值、去均值、64 位能量和开方前的比较。
+- 现在先看正负号：FSW 的 10 个符号取最近的采样点、去均值，和 FSW 同号（或全反号）的至少 8 个才算 `corr()`，
+  其余流程不变（`signs_agree()`）。
+- PC 上 A/B（`tx.py` 干净信号 + 白噪声 3–12 dB、频偏 0 / +500 / −1000 Hz、两组噪声，NXDN48 和 NXDN96 各 30 段）：
+  除了 3 dB 一段（本来就只是碰巧锁上，3 帧变 2 帧）外，帧数、LICH、SACCH、VCH 全部相同；要 9 个同号的话 7–9 dB
+  会丢帧，所以用 8。
+- 电台上：NXDN48 35 % → 16 %，NXDN96 38 % → 20 %。电台对电台（50 mW，433.5 MHz）NXDN48 5 秒 64 帧 LICH 全对、
+  VCH 248；NXDN96 130 帧、VCH 248。

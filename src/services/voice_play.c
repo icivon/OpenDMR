@@ -52,7 +52,10 @@
  * the hotspot lost the call (BER 5 - 11 %). So while it sends the path is closed (gated): the prompt path off, nothing
  * into the FIFO, a beep's blocks dropped at their pace (not played late), the voice's too. A beep wanted with a
  * transmission plays before it (the DMR start beep: tx_screen.c, dmr_soft.c), sound_is_playing() until it is out of
- * the FIFO (voice_play_beep_busy()). FM transmits through the chip's own modulator: not gated.
+ * the FIFO (voice_play_beep_busy()).
+ *
+ * FM too: the RF chip modulates from its mic input, and the prompt path leaks into it. Gated the same way while FM is
+ * sent, but for the copy of a 1750 Hz or DTMF tone the chip sends itself (radio_fm_tx_silent(), radio_tx.c).
  */
 
 #include <string.h>
@@ -67,6 +70,7 @@
 #include "radio.h"
 #include "radio_hooks.h"
 #include "voice_play.h"
+#include "tone_control.h"
 #include "settings.h"
 
 #define PATH_SETTLE_MS BOARD_PATH_SETTLE_MS // the audio path switched, silence into the FIFO, before the amplifier goes on
@@ -104,6 +108,8 @@ static int32_t agc_gain_of(uint8_t agc)
     return (g > (AGC_GAIN_MAX * AGC_GAIN_ONE)) ? (AGC_GAIN_MAX * AGC_GAIN_ONE) : g;
 }
 
+static tone_control_t tone; // bass and treble (tone_control.h)
+
 static void agc_reset(void)
 {
     uint8_t agc = settings.dmr_rx_agc;
@@ -113,6 +119,7 @@ static void agc_reset(void)
     agc_peak = 0;
     agc_samples = 0;
     agc_spans = 0;
+    tone_control_reset(&tone);
 }
 
 static void agc_block(int16_t *x, int n)
@@ -184,7 +191,7 @@ static volatile uint32_t beep_in, beep_out; // blocks put / taken
 static volatile TickType_t beep_last;       // a beep's last block into the FIFO
 static volatile bool beep_last_valid;       // no FIFO drain delay before the first beep
 
-static bool gated;     // the software transmitter sends: the prompt path closed (above)
+static bool gated;     // transmitting: the prompt path closed (above)
 static bool path_on;   // the audio path on (path())
 static bool prompt_on; // the prompt path (AUDIO_CONTROL bit 7) on
 
@@ -279,6 +286,7 @@ static bool voice_block(int16_t *x)
     if (cfg.tap) {
         cfg.tap(frame, BLOCK);
     }
+    tone_control_block(&tone, x, BLOCK); // bass and treble, then the AGC levels the result
     if (cfg.agc) {
         agc_block(x, BLOCK); // after the tap: what it records stays as decoded
     }
@@ -348,7 +356,7 @@ static void feed_task(void *arg)
     for (;;) {
         vTaskDelay(1);
         loops++;
-        bool g = p25_phy_tx_active();
+        bool g = p25_phy_tx_active() || radio_fm_tx_silent();
         if (g != gated) {
             gated = g;
             prompt(path_on && !g);

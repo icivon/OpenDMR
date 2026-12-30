@@ -2,13 +2,15 @@
 """The DMR ID database with the callers' places (src/services/dmr_ids.c): built from RadioID's user list, written over
 the programming cable.
 
-  py tools/ids/id_db.py build [--csv user.csv] [--countries "Canada,United States"] [-o ids.bin]
-  py tools/ids/id_db.py check [ids.bin] [--csv user.csv]
+  py tools/ids/id_db.py build [--csv user.csv] [--countries "Canada,United States"] [--nxdn [nxdn.csv]] [-o ids.bin]
+  py tools/ids/id_db.py check [ids.bin] [--csv user.csv] [--nxdn [nxdn.csv]]
   py tools/ids/id_db.py write COM6 [ids.bin] [--baud auto|375000]
   py tools/ids/id_db.py countries [--csv user.csv]
 
 build downloads https://radioid.net/static/user.csv (or takes --csv) and packs it; --countries keeps those countries
-only (a smaller database, written faster). write sends it to the radio as the CPS writes a codeplug, a 4 KB sector at a
+only (a smaller database, written faster). --nxdn adds RadioID's NXDN IDs (1 - 65535, https://radioid.net/static/nxdn.csv
+or the file given; all of them, whatever --countries says: their numbers have no country) for the NXDN callers (#401):
+the firmware looks an NXDN caller up among them only, and a DMR or P25 one from 1000000 only. write sends it to the radio as the CPS writes a codeplug, a 4 KB sector at a
 time (about 8.5 KB/s: the whole list takes some 7 minutes); the header goes last, so the radio never reads half of it.
 countries makes src/services/dmr_countries.c: the country of each ID's first 3 digits, built into the firmware (a
 caller's country without any database), and of each callsign's first 3 characters from the ITU's call sign series
@@ -52,6 +54,7 @@ import urllib.request
 import zlib
 
 URL = 'https://radioid.net/static/user.csv'
+NXDN_URL = 'https://radioid.net/static/nxdn.csv'
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', 'common'))
 import cable_speed  # noqa: E402
@@ -89,19 +92,20 @@ def clip(text, limit=60):
     return text
 
 
-def load(path, countries):
+def load(path, countries, nxdn=False):
     if path:
         raw = open(path, 'rb').read()
     else:
-        print('downloading', URL)
-        req = urllib.request.Request(URL, headers={'User-Agent': 'Mozilla/5.0'})
+        url = NXDN_URL if nxdn else URL
+        print('downloading', url)
+        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
         raw = urllib.request.urlopen(req, timeout=120).read()
     rows = {}
     for row in csv.reader(io.StringIO(raw.decode('utf-8', errors='replace'))):
         if len(row) < 7 or not row[0].isdigit():
             continue
         rid = int(row[0])
-        if not 1000000 <= rid <= 9999999:
+        if not ((1 <= rid <= 65535) if nxdn else (1000000 <= rid <= 9999999)):
             continue
         call = row[1].strip().upper()
         name, city, state, country = (clip(ascii_fold(c.strip())) for c in (row[2], row[4], row[5], row[6]))
@@ -109,7 +113,7 @@ def load(path, countries):
             city = ''
         rows[rid] = (rid, call, name, city, state, country)
     rows = [rows[k] for k in sorted(rows)]
-    if countries:
+    if countries and not nxdn:
         keep = {c.strip() for c in countries.split(',')}
         rows = [x for x in rows if x[5] in keep]
     return rows
@@ -624,11 +628,13 @@ def main():
     b = sub.add_parser('build', help='download and pack the list')
     b.add_argument('--csv', help="RadioID's user.csv (default: download it)")
     b.add_argument('--countries', help='only these, comma separated, as RadioID names them')
+    b.add_argument('--nxdn', nargs='?', const='', help="add RadioID's NXDN IDs (nxdn.csv; default: download it)")
     b.add_argument('-o', '--output', default='ids.bin')
     c = sub.add_parser('check', help='read every record of a packed database back, as the firmware does')
     c.add_argument('file', nargs='?', default='ids.bin')
     c.add_argument('--csv', help="RadioID's user.csv it was built from (default: download it)")
     c.add_argument('--countries')
+    c.add_argument('--nxdn', nargs='?', const='', help='the NXDN list it was built with')
     c.add_argument('--sample', type=int, default=5000, help='records read at random (and the first and last of each block)')
     n = sub.add_parser('countries', help='make src/services/dmr_countries.c (the countries built into the firmware)')
     n.add_argument('--csv', help="RadioID's user.csv (default: download it)")
@@ -639,8 +645,14 @@ def main():
     cable_speed.add_argument(w)
     args = parser.parse_args()
 
-    if args.command == 'build':
+    def rows_of(args):
         rows = load(args.csv, args.countries)
+        if args.nxdn is not None:
+            rows = load(args.nxdn or None, None, nxdn=True) + rows  # all below the DMR IDs
+        return rows
+
+    if args.command == 'build':
+        rows = rows_of(args)
         if not rows:
             sys.exit('no records')
         base, body, header, stats = build(rows)
@@ -653,7 +665,7 @@ def main():
         write_countries(load(args.csv, None), os.path.normpath(args.output))
     elif args.command == 'check':
         reader = Reader(open(args.file, 'rb').read())
-        rows = load(args.csv, args.countries)
+        rows = rows_of(args)
         import random
         firsts = {struct.unpack_from('<I', reader.d, reader.index + 4 * i)[0] for i in range(reader.blocks)}
         sample = [x for i, x in enumerate(rows) if x[0] in firsts or (i + 1 < len(rows) and rows[i + 1][0] in firsts)]

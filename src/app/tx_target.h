@@ -59,6 +59,8 @@ typedef struct {
     int timeslot;    // 1, 2
     bool overridden; // a TG / PC entered or picked
     char name[48];   // the contact's name (UTF-8), or "TG 9" / "PC 123" without one
+    bool list_only;  // a receive-only channel with a TG list but no TG of its own (#459): name the list's, its TG
+                     // shown as none (id still the list's first, followed with the list: never transmitted)
 } tx_target_t;
 
 tx_target_source_t tx_target_source(void); // the screen at home: the channel, or the current VFO

@@ -103,6 +103,24 @@ static bool channel_contact(const codeplug_channel_t *channel, codeplug_contact_
     return has_group && codeplug_get_contact(group.contacts[0], contact);
 }
 
+// A receive-only channel on its TG list's first TG (none stepped to, no contact of its own, #459): the list's name;
+// false: not so
+static bool list_only(const codeplug_channel_t *channel, char *name, size_t size)
+{
+    codeplug_rx_group_t group;
+    codeplug_contact_t contact;
+    int16_t index = settings.current_index_in_trx_group_list[(tx_target_source() + 1) % 3];
+
+    if (!codeplug_channel_rx_only(channel) || (channel->rx_group_list == 0) ||
+        ((channel->contact != 0) && codeplug_get_contact(channel->contact, &contact)) ||
+        !codeplug_get_rx_group(channel->rx_group_list, &group) || (group.contact_count == 0) ||
+        ((index >= 0) && (index < group.contact_count))) {
+        return false;
+    }
+    codeplug_text_name(group.name, CODEPLUG_NAME_LENGTH, name, size);
+    return true;
+}
+
 void tx_target_get(const codeplug_channel_t *channel, tx_target_t *target)
 {
     codeplug_contact_t contact;
@@ -131,6 +149,7 @@ void tx_target_get(const codeplug_channel_t *channel, tx_target_t *target)
         target->id = contact.id | ((contact.call_type == CODEPLUG_CALL_PRIVATE) ? ((uint32_t)TX_TARGET_PC_FLAG << 24) : 0);
         codeplug_text_name(contact.name, CODEPLUG_NAME_LENGTH, target->name, sizeof(target->name));
         contact_ts = codeplug_contact_timeslot(&contact);
+        target->list_only = list_only(channel, target->name, sizeof(target->name));
     }
 
     if (tx_target_source() == TX_TARGET_CHANNEL) {
@@ -190,11 +209,19 @@ void tx_target_apply(codeplug_channel_t *channel, tx_target_t *target)
         return;
     }
     if (channel->mode == CODEPLUG_MODE_YSF) {
-        ysf_radio_set_dgid(codeplug_ysf_dgid(channel)); // to ALL (ysf_radio.h)
+        ysf_radio_set_channel(codeplug_ysf_dgid(channel), codeplug_channel_ysf_vw(channel)); // to ALL (ysf_radio.h)
         return;
     }
     if (channel->mode == CODEPLUG_MODE_DSTAR) {
-        dstar_radio_set_channel(codeplug_dstar_via_repeater(channel)); // simplex or via the settings' repeater
+        // simplex or via its repeater (the D-STAR settings' or one of the list)
+        dstar_radio_set_channel(codeplug_dstar_via_repeater(channel), codeplug_dstar_repeater(channel));
+        return;
+    }
+    if (channel->mode == CODEPLUG_MODE_TETRA) {
+        // received only, no target shown: the group DMR filt compares a call's with (dmr_tg_filter(), #828)
+        tx_target_t selected;
+        tx_target_get(channel, &selected);
+        dmr_set_tx_id(selected.id);
         return;
     }
     if (channel->mode != CODEPLUG_MODE_DMR) {

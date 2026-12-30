@@ -29,16 +29,19 @@
 /*
  * OpenDMR, service: NXDN48 and NXDN96 receive from FM discriminator audio (nxdn_core.h).
  *
- * Demodulation (nxdn/README.md, the radio's FM recording): the de-emphasis undone (x + tau dx/dt), a low-pass at
- * 0.6 x the symbol rate, the FSW (TS 1-A Table 4.4-2) searched every 1/3 sample (0.1 symbol) by normalised
- * correlation, the best over a whole frame taken; once found, each frame is timed on its own FSW (searched within half
+ * Demodulation (nxdn/README.md, the radio's FM recording at 19.2 kHz): the de-emphasis undone (x + tau dx/dt), a
+ * receive filter (NXDN48 the standard's, rx_filter; NXDN96 the root raised cosine), the FSW (TS 1-A Table 4.4-2)
+ * searched every sample (1/8 symbol NXDN48, 1/4 NXDN96) by normalised correlation (where the signs of its 10 symbols
+ * at their nearest samples, the mean removed, mostly agree: the correlation is most of the CPU time hunting in noise,
+ * #573), the best over a whole frame taken; once found, each frame is timed on its own FSW (searched within half
  * a symbol of where it is due), scaled and offset by a fit of its 10 FSW symbols, and its 192 symbols read by cubic
  * interpolation. Frames (TS 1-A 4.4 - 4.6): the 182 symbols after the FSW descrambled (X^9 + X^4 + 1 from 0x0E4), LICH
  * (7 bits and parity), SACCH (soft Viterbi K = 5, CRC6), each half voice (2 VCH of 72 bits: AMBE+2 frames in DMR's bit
- * order) or FACCH1 (soft Viterbi, CRC12).
+ * order) or FACCH1 (soft Viterbi, CRC12). A trunked system's control channel has a CAC (soft Viterbi, CRC16) in place
+ * of the SACCH and the halves: decoded to tell the signal and its RAN (#774), its messages are not used.
  *
- * All in integers (the DM-32's CPU has no FPU): samples int32 (kept within +-65535), times in samples Q12, symbols
- * after the level fit Q8 (+-3 -> +-768). Only the low-pass's taps are worked out in floats, once.
+ * All in integers (the DM-32's CPU has no FPU): samples 16 bits, times in samples Q12, symbols
+ * after the level fit Q8 (+-3 -> +-768). Only the test low-pass's taps (nxdn_rx_lp_hz) are worked out in floats, once.
  */
 
 #include <math.h>
@@ -48,13 +51,14 @@
 
 #define Q             12
 #define ONE           (1 << Q)               // a sample
-#define SPS_48        13653                  // NXDN48 (2400 symbols/s): 10 / 3 samples a symbol, Q12
-#define SPS_96        6827                   // NXDN96 (4800 symbols/s): 5 / 3
+#define SPS_48        (8 * ONE)              // NXDN48 (2400 symbols/s): 8 samples a symbol, Q12
+#define SPS_96        (4 * ONE)              // NXDN96 (4800 symbols/s): 4
 #define SPS_NOMINAL   (r->sps)               // the receiver's (nxdn_rx_init())
-#define HUNT_STEP     1365                   // 1/3 sample
-#define HUNT_FINE     171                    // 1/24 sample
-#define TRACK_STEP    683                    // 1/6 sample
+#define HUNT_STEP     ONE                    // a sample
+#define HUNT_FINE     410                    // 1/10 sample
+#define TRACK_STEP    1638                   // 0.4 sample
 #define HUNT_THRESH   3482                   // 0.85 (Q12): the correlation to take an FSW while hunting
+#define HUNT_SIGNS    8                      // of the 10 symbols' signs at least (or at most 10 - this): correlated
 #define TRACK_THRESH  2458                   // 0.60: ... and while locked (near where it is due)
 #define HUNT_APART    (3 * SPS_NOMINAL)      // candidates this far apart are different peaks (SPS_NOMINAL: r in scope)
 #define HUNT_SPAN     (NXDN_FRAME_SYMS * SPS_NOMINAL) // looked at after the first over it, for the best ...
@@ -69,7 +73,6 @@
 #define SACCH_SYMS    30
 #define VCH_SYMS      36
 #define LP_SHIFT      13                     // the low-pass's taps Q13
-#define SAMPLE_MAX    65535
 #define REBASE_AT     (1u << 16)
 #define REBASE_BY     (1u << 15) // a multiple of NXDN_RING
 
@@ -81,6 +84,15 @@ static const int8_t fsw[10] = {-3, 1, -3, 3, -3, -3, 3, 3, -1, 3}; // zero mean,
 #define FSW_NORM2 74
 
 static int16_t lp[NXDN_LP_TAPS]; // Q13
+// NXDN48's receive filter as the standard has it (TS 1-A 3.5: root raised cosine 0.2 x inverse sinc), the other half of
+// the transmitter's: the symbols without intersymbol interference. Q13, unit gain at DC
+static const int16_t rx_filter[NXDN_LP_TAPS] = {
+    57, 43, 17, -17, -53, -83, -102, -103, -85, -46, 8, 68, 126, 168, 185, 170,
+    120, 39, -63, -172, -270, -337, -356, -315, -207, -36, 186, 441, 703, 945, 1141, 1268,
+    1312, 1268, 1141, 945, 703, 441, 186, -36, -207, -315, -356, -337, -270, -172, -63, 39,
+    120, 170, 185, 168, 126, 68, 8, -46, -85, -103, -102, -83, -53, -17, 17, 43,
+    57,
+};
 static uint8_t pn[PAYLOAD]; // the scrambler's bits: 1 inverts the symbol
 static bool tables_ready;
 
@@ -91,25 +103,28 @@ static bool tables_ready;
 // all three); the input low-pass's cut-off (NXDN48)
 volatile int nxdn_rx_opt = 1;
 volatile int nxdn_rx_opt96 = 7;
-int nxdn_rx_lp_hz = 2000;
+int nxdn_rx_lp_hz = 0; // 0: rx_filter; else a low-pass (2000 before 2026-12-26)
 
 static void tables(void)
 {
     if (tables_ready) {
         return;
     }
-    // a Hamming-windowed sinc at 2000 Hz for 8 kHz, unit gain at DC (1440 Hz before: the symbols' intersymbol
+    // a Hamming-windowed sinc at 2000 Hz, unit gain at DC (at 8 kHz 1440 Hz before: the symbols' intersymbol
     // interference cost more than the noise let in, 2026-11-21: -110 dBm 0.67 % -> 0.06 %, -115 dBm 0.82 % -> 0.29 %
     // with the levels from the decisions, nxdn/py/tap_ber.py)
+    if (!nxdn_rx_lp_hz) {
+        memcpy(lp, rx_filter, sizeof(lp));
+    }
     float h[NXDN_LP_TAPS], sum = 0.0f;
-    for (int i = 0; i < NXDN_LP_TAPS; i++) {
+    for (int i = 0; nxdn_rx_lp_hz && (i < NXDN_LP_TAPS); i++) {
         float t = (float)i - (NXDN_LP_TAPS - 1) / 2.0f;
-        float fc = (float)nxdn_rx_lp_hz / 8000.0f;
+        float fc = (float)nxdn_rx_lp_hz / (float)NXDN_FS;
         h[i] = (t == 0.0f) ? 2.0f * fc : sinf(2.0f * (float)M_PI * fc * t) / ((float)M_PI * t);
         h[i] *= 0.54f - 0.46f * cosf(2.0f * (float)M_PI * (float)i / (NXDN_LP_TAPS - 1));
         sum += h[i];
     }
-    for (int i = 0; i < NXDN_LP_TAPS; i++) {
+    for (int i = 0; nxdn_rx_lp_hz && (i < NXDN_LP_TAPS); i++) {
         float q = h[i] / sum * (float)(1 << LP_SHIFT);
         lp[i] = (int16_t)((q >= 0.0f) ? (q + 0.5f) : (q - 0.5f));
     }
@@ -204,7 +219,25 @@ static int32_t corr(const nxdn_rx *r, int32_t t, int32_t period, int32_t min_q12
     return (int32_t)(((int64_t)dot << Q) / root);
 }
 
+// Hunting: the FSW's 10 symbols at their nearest samples, the mean removed, their signs as the FSW's (or all the
+// other way) for at least HUNT_SIGNS of them; only then corr() (a tenth of the cost: no interpolation, no 64 bits)
+static bool signs_agree(const nxdn_rx *r, int32_t t, int32_t period)
+{
+    int32_t v[10], sum = 0;
+    for (int k = 0; k < 10; k++) {
+        v[k] = r->ring.x[(uint32_t)((t + k * period + ONE / 2) >> Q) & r->ring.mask];
+        sum += v[k];
+    }
+    int agree = 0;
+    for (int k = 0; k < 10; k++) {
+        agree += ((10 * v[k] > sum) == (fsw[k] > 0));
+    }
+    return (agree >= HUNT_SIGNS) || (agree <= (10 - HUNT_SIGNS));
+}
+
 /* ---- channel coding ---- */
+
+#define CODED_MAX 175 // input bits of the longest coded block (the CAC)
 
 #define G1 0x13 // 1 + D^3 + D^4, taps on (input, D, D^2, D^3, D^4) as bits 4 .. 0
 #define G2 0x1D // 1 + D + D^2 + D^4
@@ -221,7 +254,7 @@ static int parity5(int x)
 // soft pairs (G1, G2; +: bit 0, -: bit 1, 0: unknown; +-256) -> the n input bits; the tail brings the coder back to 0
 static void viterbi(const int16_t *soft, int n, uint8_t *bits)
 {
-    static uint8_t lost[96][16]; // the survivor's bit shifted out of the state (its previous state's bit 0)
+    static uint16_t lost[CODED_MAX]; // a bit per state: the one shifted out of its survivor's previous state (bit 0)
     int32_t metric[16], next[16];
     for (int s = 0; s < 16; s++) {
         metric[s] = (s == 0) ? 0 : 0x3FFFFFFF;
@@ -231,6 +264,7 @@ static void viterbi(const int16_t *soft, int n, uint8_t *bits)
         for (int t = 0; t < 16; t++) {
             next[t] = 0x7FFFFFFF;
         }
+        lost[i] = 0;
         for (int s = 0; s < 16; s++) {
             if (metric[s] >= 0x3FFFFFFF) {
                 continue;
@@ -241,7 +275,7 @@ static void viterbi(const int16_t *soft, int n, uint8_t *bits)
                 int t = reg >> 1;
                 if (m < next[t]) {
                     next[t] = m;
-                    lost[i][t] = (uint8_t)(s & 1);
+                    lost[i] = (uint16_t)((lost[i] & ~(1u << t)) | ((unsigned)(s & 1) << t));
                 }
             }
         }
@@ -250,7 +284,7 @@ static void viterbi(const int16_t *soft, int n, uint8_t *bits)
     int s = 0;
     for (int i = n - 1; i >= 0; i--) {
         bits[i] = (uint8_t)(s >> 3);
-        s = ((s << 1) & 0xF) | lost[i][s];
+        s = ((s << 1) & 0xF) | ((lost[i] >> s) & 1);
     }
 }
 
@@ -278,36 +312,40 @@ static int16_t clip256(int32_t v)
     return (int16_t)((v > 256) ? 256 : ((v < -256) ? -256 : v));
 }
 
-// symbols (Q8) -> deinterleaved (rows x cols, sent in columns), depunctured soft bits -> Viterbi
-static void decode(const int16_t *sym, int nsym, int rows, int cols, const uint8_t *keep, int keep_n, int ninputs,
-                   uint8_t *bits)
+// a soft bit of the symbols (Q8): the first of a symbol its sign (+: 0), the second its magnitude (outer: 1)
+static int16_t soft_bit(const int16_t *sym, int i)
 {
-    int16_t soft[2 * 72], ordered[2 * 72], full[2 * 96];
-    for (int i = 0; i < nsym; i++) { // first bit: the sign (+: 0); second: the magnitude (outer: 1)
-        int32_t v = sym[i];
-        soft[2 * i] = clip256(v / 2);
-        soft[2 * i + 1] = (int16_t)-clip256(((v < 0) ? -v : v) - 512);
-    }
-    int k = 0;
-    for (int c = 0; c < cols; c++) {
-        for (int r = 0; r < rows; r++) {
-            ordered[r * cols + c] = soft[k++];
-        }
-    }
-    int in = 0;
+    int32_t v = sym[i >> 1];
+    return (i & 1) ? (int16_t)-clip256(((v < 0) ? -v : v) - 512) : clip256(v / 2);
+}
+
+// symbols (Q8) -> deinterleaved (rows x cols, sent in columns), depunctured soft bits -> Viterbi
+static void decode(const int16_t *sym, int rows, int cols, const uint8_t *keep, int keep_n, int ninputs, uint8_t *bits)
+{
+    int16_t full[2 * CODED_MAX];
+    int row = 0, col = 0;
     for (int o = 0; o < 2 * ninputs; o++) {
-        full[o] = keep[o % keep_n] ? ordered[in++] : 0;
+        if (!keep[o % keep_n]) {
+            full[o] = 0;
+            continue;
+        }
+        full[o] = soft_bit(sym, col * rows + row);
+        if (++col == cols) {
+            col = 0;
+            row++;
+        }
     }
     viterbi(full, ninputs, bits);
 }
 
 static const uint8_t SACCH_KEEP[12] = {1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 0};
 static const uint8_t FACCH1_KEEP[4] = {1, 0, 1, 1};
+static const uint8_t CAC_KEEP[14] = {1, 1, 1, 0, 1, 1, 1, 1, 1, 1, 1, 0, 1, 1};
 
 static bool sacch(const int16_t *sym, uint8_t *sr, uint32_t *data)
 {
     uint8_t bits[36];
-    decode(sym, SACCH_SYMS, 5, 12, SACCH_KEEP, 12, 36, bits);
+    decode(sym, 5, 12, SACCH_KEEP, 12, 36, bits);
     uint32_t v = 0;
     for (int i = 0; i < 26; i++) {
         v = (v << 1) | bits[i];
@@ -320,12 +358,24 @@ static bool sacch(const int16_t *sym, uint8_t *sr, uint32_t *data)
 static bool facch1(const int16_t *sym, uint8_t msg[10])
 {
     uint8_t bits[96];
-    decode(sym, 72, 9, 16, FACCH1_KEEP, 4, 96, bits);
+    decode(sym, 9, 16, FACCH1_KEEP, 4, 96, bits);
     memset(msg, 0, 10);
     for (int i = 0; i < 80; i++) {
         msg[i >> 3] |= (uint8_t)(bits[i] << (7 - (i & 7)));
     }
     return crc_ok(bits, 80, 12, 0x80F);
+}
+
+// a trunked system's control channel (outbound CAC, TS 1-A 4.5.1.1): only its SR is taken
+static bool cac(const int16_t *sym, uint8_t *sr)
+{
+    uint8_t bits[CODED_MAX];
+    decode(sym, 25, 12, CAC_KEEP, 14, CODED_MAX, bits);
+    *sr = 0;
+    for (int i = 0; i < 8; i++) {
+        *sr = (uint8_t)((*sr << 1) | bits[i]);
+    }
+    return crc_ok(bits, 155, 16, 0x1021);
 }
 
 // 36 symbols -> 72 bits, 9 bytes (+3 01, +1 00, -1 10, -3 11, Table 3.3-1)
@@ -395,10 +445,10 @@ static int32_t level_error(const int32_t *z)
     return sum;
 }
 
-#define REFINE_SPAN 1024 // the frame's timing refined within +-1/4 sample ...
-#define REFINE_STEP 171  // ... in steps of 1/24, to where its symbols are nearest the levels
+#define REFINE_SPAN 2458 // the frame's timing refined within +-0.6 sample ...
+#define REFINE_STEP 410  // ... in steps of 1/10, to where its symbols are nearest the levels
 
-// The frame at t0 decoded into out; true when it looks real (LICH parity, and the SACCH's CRC on a traffic channel)
+// The frame at t0 decoded into out; true when it looks real (LICH parity, and a CRC: the SACCH's, a FACCH1's or the CAC's)
 static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, nxdn_frame_t *out)
 {
     int16_t p[PAYLOAD];
@@ -450,6 +500,14 @@ static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, 
                      (r->coasted < COAST_FRAMES_MAX);
     int rf = NXDN_LICH_RF(f.lich);
     bool lich_traffic = f.lich_ok && ((rf == 1) || (rf == 2));
+    if (f.lich_ok && NXDN_LICH_IS_CAC(f.lich)) {
+        uint8_t sr;
+        f.cac_ok = cac(&p[LICH_SYMS], &sr);
+        if (f.cac_ok) {
+            f.sacch_sr = sr;
+            can_coast = false;
+        }
+    }
     if (lich_traffic || can_coast) { // traffic: SACCH + two halves
         f.sacch_ok = sacch(&p[LICH_SYMS], &f.sacch_sr, &f.sacch_data);
         int option = lich_traffic ? NXDN_LICH_OPTION(f.lich) : NXDN_LICH_OPTION(r->last_lich);
@@ -475,8 +533,9 @@ static bool frame_decode(const nxdn_rx *r, int32_t t0, int polarity, int32_t c, 
         nxdn_debug_frame(p, &f);
     }
 #endif
-    // a frame: a traffic one whose SACCH or a FACCH1 CRC holds, or coasting during an active superframe call
-    return (lich_traffic && (f.sacch_ok || f.facch_ok)) || (can_coast && f.halves);
+    // a frame: a traffic one whose SACCH or a FACCH1 CRC holds, a control channel's whose CAC's does, or coasting
+    // during an active superframe call
+    return f.cac_ok || (lich_traffic && (f.sacch_ok || f.facch_ok)) || (can_coast && f.halves);
 }
 
 static void deliver(nxdn_rx *r, const nxdn_frame_t *f)
@@ -522,7 +581,7 @@ static void process(nxdn_rx *r)
 
     for (;;) {
         if (r->state == 0) {
-            // hunting: every 1/3 sample, the best within HUNT_SPAN of the first over the threshold (a frame's content
+            // hunting: every sample, the best within HUNT_SPAN of the first over the threshold (a frame's content
             // can look like an FSW: the test signal's last 10 symbols did, 10 symbols before the real one; its frame
             // does not decode, and the hunt goes on). It goes on from where it stopped when more samples come.
             if (r->hunt_t < oldest) {
@@ -533,7 +592,7 @@ static void process(nxdn_rx *r)
                 if ((r->hunt_first >= 0) && (r->hunt_t > r->hunt_end)) {
                     break;
                 }
-                int32_t c = corr(r, r->hunt_t, SPS_NOMINAL, HUNT_THRESH);
+                int32_t c = signs_agree(r, r->hunt_t, SPS_NOMINAL) ? corr(r, r->hunt_t, SPS_NOMINAL, HUNT_THRESH) : 0;
                 if (iabs(c) >= HUNT_THRESH) {
                     if (r->hunt_first < 0) {
                         r->hunt_first = r->hunt_t;
@@ -550,7 +609,7 @@ static void process(nxdn_rx *r)
             if ((r->hunt_first < 0) || (r->hunt_t <= r->hunt_end)) {
                 return; // more samples first
             }
-            // the candidates refined to 1/24 sample; which one is the frame: told by decoding (state 2)
+            // the candidates refined to 1/10 sample; which one is the frame: told by decoding (state 2)
             for (int i = 0; i < r->ncand; i++) {
                 int32_t t = r->cand_t[i], best = iabs(r->cand_c[i]);
                 for (int32_t d = -HUNT_STEP; d <= HUNT_STEP; d += HUNT_FINE) {
@@ -690,13 +749,11 @@ void nxdn_rx_samples(nxdn_rx *r, const int16_t *x, int count)
 {
     for (int i = 0; i < count; i++) {
         // a quarter: the recording comes near full scale (an rms of 11000 on the radio), the de-emphasis undone
-        // makes that some 4 times more, and the low-pass's sums need it under 2^17 to stay within 32 bits
+        // makes that some 4 times more (fsk4_fir_step() takes 16 bits)
         int32_t s = x[i] >> 2;
         int32_t y = s + ((r->deemph_q4 * (s - r->x_prev)) >> 4); // the receive de-emphasis undone
         r->x_prev = s;
-        y = (y > 131071) ? 131071 : ((y < -131071) ? -131071 : y);
-        int32_t acc = fsk4_fir_step(&r->lp, y);
-        fsk4_put(&r->ring, (acc > SAMPLE_MAX) ? SAMPLE_MAX : ((acc < -SAMPLE_MAX) ? -SAMPLE_MAX : acc));
+        fsk4_put(&r->ring, fsk4_fir_step(&r->lp, y));
     }
     process(r);
     // the times kept small (32-bit Q12 times need them under 2^19 samples), moved back by a multiple of the ring
@@ -868,14 +925,14 @@ static void msg_call(uint8_t msg[10], uint8_t kind, uint8_t type, uint8_t mode, 
     msg[6] = (uint8_t)dst;
 }
 
-void nxdn_msg_vcall(uint8_t msg[10], uint8_t type, uint16_t src, uint16_t dst)
+void nxdn_msg_vcall(uint8_t msg[10], uint8_t type, uint8_t mode, uint16_t src, uint16_t dst)
 {
-    msg_call(msg, NXDN_MSG_VCALL, type, 0, src, dst);
+    msg_call(msg, NXDN_MSG_VCALL, type, mode, src, dst);
 }
 
-void nxdn_msg_tx_rel(uint8_t msg[10], uint8_t type, uint16_t src, uint16_t dst)
+void nxdn_msg_tx_rel(uint8_t msg[10], uint8_t type, uint8_t mode, uint16_t src, uint16_t dst)
 {
-    msg_call(msg, NXDN_MSG_TX_REL, type, 0, src, dst);
+    msg_call(msg, NXDN_MSG_TX_REL, type, mode, src, dst);
 }
 
 // the VCALL's 18 bits of SACCH part k (0 .. 3) of 72 (its 8 bytes and one of zeros)
@@ -898,33 +955,67 @@ static int tx_facch_frame(nxdn_tx *t, const uint8_t msg[10], uint8_t *out)
     return NXDN_FRAME_SYMS;
 }
 
-int nxdn_tx_begin(nxdn_tx *t, uint16_t src, uint16_t dst, uint8_t ran, uint8_t type, uint8_t *out)
+// the mode of the call's messages
+static uint8_t tx_mode(const nxdn_tx *t)
+{
+    return t->nxdn96 ? NXDN_MODE_9600_EHR : NXDN_MODE_4800_EHR;
+}
+
+// NXDN96: the frame again (its first and last: 80 ms, as NXDN48's one frame)
+static int tx_twice(const nxdn_tx *t, uint8_t *out)
+{
+    if (!t->nxdn96) {
+        return NXDN_FRAME_SYMS;
+    }
+    memcpy(&out[NXDN_FRAME_SYMS], out, NXDN_FRAME_SYMS);
+    return 2 * NXDN_FRAME_SYMS;
+}
+
+int nxdn_tx_begin(nxdn_tx *t, uint16_t src, uint16_t dst, uint8_t ran, uint8_t type, bool nxdn96, uint8_t *out)
 {
     memset(t, 0, sizeof(*t));
     t->src = src;
     t->dst = dst;
     t->ran = ran & 0x3F;
     t->type = type;
-    nxdn_msg_vcall(t->vcall, type, src, dst);
+    t->nxdn96 = nxdn96;
+    nxdn_msg_vcall(t->vcall, type, tx_mode(t), src, dst);
     nxdn_tx_preamble(out);
-    return NXDN_PREAMBLE_SYMS + tx_facch_frame(t, t->vcall, &out[NXDN_PREAMBLE_SYMS]);
+    (void)tx_facch_frame(t, t->vcall, &out[NXDN_PREAMBLE_SYMS]);
+    return NXDN_PREAMBLE_SYMS + tx_twice(t, &out[NXDN_PREAMBLE_SYMS]);
+}
+
+// the SR of the superframe's next frame (structure 3 .. 0, then the RAN) and the VCALL's part it carries
+static uint8_t next_part(nxdn_tx *t, uint32_t *sacch18)
+{
+    int part = (int)(t->frames++ % 4);
+    *sacch18 = vcall_part(t->vcall, part);
+    return (uint8_t)(((3 - part) << 6) | t->ran);
 }
 
 int nxdn_tx_voice(nxdn_tx *t, const uint8_t ambe[4][9], uint8_t *out)
 {
     uint8_t mid[144];
-    int part = (int)(t->frames % 4);
+    uint32_t sacch18;
     for (int i = 0; i < 4; i++) {
         nxdn_tx_vch(ambe[i], &mid[VCH_SYMS * i]);
     }
-    nxdn_tx_frame(NXDN_LICH_VOICE, (uint8_t)(((3 - part) << 6) | t->ran), vcall_part(t->vcall, part), mid, out);
-    t->frames++;
-    return NXDN_FRAME_SYMS;
+    uint8_t sr = next_part(t, &sacch18);
+    nxdn_tx_frame(NXDN_LICH_VOICE, sr, sacch18, mid, out);
+    if (!t->nxdn96) {
+        return NXDN_FRAME_SYMS;
+    }
+    nxdn_tx_facch1(t->vcall, mid);
+    memcpy(&mid[72], mid, 72);
+    sr = next_part(t, &sacch18);
+    nxdn_tx_frame(NXDN_LICH_FACCH, sr, sacch18, mid, &out[NXDN_FRAME_SYMS]);
+    return 2 * NXDN_FRAME_SYMS;
 }
 
 int nxdn_tx_end(nxdn_tx *t, uint8_t *out)
 {
     uint8_t rel[10];
-    nxdn_msg_tx_rel(rel, t->type, t->src, t->dst);
-    return tx_facch_frame(t, rel, out);
+    nxdn_msg_tx_rel(rel, t->type, tx_mode(t), t->src, t->dst);
+    (void)tx_facch_frame(t, rel, out);
+    return tx_twice(t, out);
 }

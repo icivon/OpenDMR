@@ -1,15 +1,16 @@
 // nxdn_core.c's transmit side on the PC: a call from AMBE+2 frames (9 bytes each, a file) as dibits (one a byte) to
 // stdout, for nxdn/c/check_tx.py to compare with nxdn/py/tx.py.
-//   test_tx <frames.bit> <src> <dst> <ran> > out.dibits
+//   test_tx <frames.bit> <src> <dst> <ran> [96] > out.dibits      (96: NXDN96's frames)
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "nxdn_core.h"
 
 int main(int argc, char **argv)
 {
     if (argc < 5) {
-        fprintf(stderr, "test_tx frames.bit src dst ran\n");
+        fprintf(stderr, "test_tx frames.bit src dst ran [96]\n");
         return 1;
     }
     FILE *f = fopen(argv[1], "rb");
@@ -20,8 +21,10 @@ int main(int argc, char **argv)
     int n = (int)fread(d, 1, sizeof(d), f) / 9;
     fclose(f);
     nxdn_tx t;
-    static uint8_t out[NXDN_PREAMBLE_SYMS + NXDN_FRAME_SYMS];
-    int k = nxdn_tx_begin(&t, (uint16_t)atoi(argv[2]), (uint16_t)atoi(argv[3]), (uint8_t)atoi(argv[4]), NXDN_CALL_GROUP, out);
+    static uint8_t out[NXDN_PREAMBLE_SYMS + NXDN_TX_SYMS_MAX];
+    bool nxdn96 = (argc > 5) && (strcmp(argv[5], "96") == 0);
+    int k = nxdn_tx_begin(&t, (uint16_t)atoi(argv[2]), (uint16_t)atoi(argv[3]), (uint8_t)atoi(argv[4]), NXDN_CALL_GROUP,
+                          nxdn96, out);
     fwrite(out, 1, k, stdout);
     for (int i = 0; i < n; i += 4) {
         uint8_t a[4][9];

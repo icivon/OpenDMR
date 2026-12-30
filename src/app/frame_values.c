@@ -31,6 +31,7 @@
  */
 
 #include "radio.h"
+#include "heard_tone.h"
 #include "systime.h"
 #include "ui.h"
 #include "frame_values.h"
@@ -67,6 +68,9 @@ FRAME_CALL(frame_nxdn_call, nxdn_call_t, nxdn_radio_call)
 FRAME_CALL(frame_m17_call, m17_call_t, m17_radio_call)
 FRAME_CALL(frame_ysf_call, ysf_call_t, ysf_radio_call)
 FRAME_CALL(frame_dstar_call, dstar_call_t, dstar_radio_call)
+FRAME_CALL(frame_mdc_call, mdc_rx_call_t, mdc_rx_call)
+FRAME_CALL(frame_dtmf, mdc_rx_dtmf_t, mdc_rx_dtmf)
+FRAME_CALL(frame_tetra_cell, tetra_result_t, tetra_radio_cell)
 
 int frame_signal_dbm(void)
 {
@@ -76,6 +80,20 @@ int frame_signal_dbm(void)
 
     if (!read || (frame != ui_frame())) {
         value = radio_signal_dbm();
+        frame = ui_frame();
+        read = true;
+    }
+    return value;
+}
+
+uint16_t frame_heard_tone(void)
+{
+    static uint32_t frame = 0;
+    static bool read = false;
+    static uint16_t value;
+
+    if (!read || (frame != ui_frame())) {
+        value = heard_tone();
         frame = ui_frame();
         read = true;
     }

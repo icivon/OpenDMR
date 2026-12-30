@@ -29,7 +29,8 @@
 /*
  * OpenDMR, service: the P25 Phase 1 receiver and transmitter (docs/p25.md).
  *
- * Received in software (as NXDN, M17 and DMR, afrx.c): the modem records the discriminator (8 kHz), p25_demod.c
+ * Received in software (as NXDN, M17 and DMR, afrx.c): the modem records the discriminator (38.4 kHz, taken at
+ * 19.2 kHz: p25_phy.c AFREC_19K2), p25_demod.c
  * demodulates the C4FM and gives the dibits on the air one by one to p25-core's receiver (sync, NID, status dibits,
  * data units); each IMBE frame of an LDU is decoded as soon as it is in, into the playback's queue of 20 ms frames
  * (voice_play.c, the prompt FIFO). Until 2026-11 the HR_C7000's physical layer received (its blocks of 144 dibits,
@@ -304,16 +305,19 @@ void p25_radio_set_target(uint16_t nac, uint16_t tgid)
 static void load_rx_group(void)
 {
     codeplug_channel_t channel;
-    codeplug_rx_group_t group;
     codeplug_contact_t contact;
 
     rx_group_count = 0;
-    if (!radio_get_channel(&channel) || (channel.rx_group_list == 0) ||
-        !codeplug_get_rx_group(channel.rx_group_list, &group)) {
+    if (!radio_get_channel(&channel) || (channel.rx_group_list == 0)) {
         return;
     }
-    for (int i = 0; i < group.contact_count; i++) {
-        if (codeplug_get_contact(group.contacts[i], &contact) && (contact.call_type == CODEPLUG_CALL_GROUP) &&
+    for (int i = 0; i < CODEPLUG_RX_GROUP_CONTACTS; i++) {
+        int index = codeplug_rx_group_contact(channel.rx_group_list, i); // 0: after the last one
+
+        if (index == 0) {
+            break;
+        }
+        if (codeplug_get_contact(index, &contact) && (contact.call_type == CODEPLUG_CALL_GROUP) &&
             (contact.id != 0) && (contact.id <= UINT16_MAX)) {
             rx_group[rx_group_count++] = (uint16_t)contact.id;
         }
@@ -448,12 +452,16 @@ static void tsdu(const p25_frame *frame)
 }
 
 // An LDU1 link control that says who calls whom: group voice (LCO 0x00) or unit to unit (0x03), in the standard
-// format (MFID 0x00 / 0x01). A trunked system's voice channel also sends others between them (0x02 group voice channel
-// update: channels and groups of other calls; makers' own with their MFID): read as a call, they gave the TG and the
-// caller as numbers jumping between calls (#345)
+// format (MFID 0x00 / 0x01), and Motorola's group regroup voice channel user (MFID 0x90 LCO 0x00: the supergroup and
+// the caller in the standard's places, sent on patched / regrouped talk groups, #610). A trunked system's voice channel
+// also sends others between them (0x02 group voice channel update: channels and groups of other calls; makers' other
+// ones, Motorola's 0x03 regroup add too): read as a call, they gave the TG and the caller as numbers jumping between
+// calls (#345)
 static bool lc_is_call(const p25_lc *lc)
 {
-    return ((lc->lco == 0x00) || (lc->lco == 0x03)) && ((lc->mfid == 0x00) || (lc->mfid == 0x01));
+    bool standard = (lc->mfid == 0x00) || (lc->mfid == 0x01);
+
+    return ((lc->lco == 0x00) && (standard || (lc->mfid == P25_MFID_MOTOROLA))) || ((lc->lco == 0x03) && standard);
 }
 
 static void unit(int duid)
@@ -752,9 +760,15 @@ static void transmit(void)
     afrx_fifo_finish(started); // sent out, the RF off, the mic off
 }
 
+// the recording's samples until the task reads them (p25_phy.c afrec_ring(): the 1 ms tick writes)
+#define REC_RING 1024
+static int16_t rec_ring[REC_RING] OVERLAY_BSS;
+
 static const afrx_ops_t ops = {
     .bw = AFREC_BW_FLAT, // no band-pass, no de-emphasis
-    .read_parts = true,
+    .rate = AFREC_19K2, // the recording at 19.2 kHz (p25_phy.c)
+    .ring = rec_ring,
+    .ring_n = REC_RING,
     .overlay = OVERLAY_P25,
     .play = &play_cfg,
     .rx_init = rx_init,

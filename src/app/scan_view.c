@@ -423,11 +423,32 @@ static void draw_waterfall(const scan_view_t *v, int cursor, int stop)
 // No stop: the signals seen last (the newest first, in the receive colour), their strongest and how often
 static void draw_recent(const scan_view_t *v, const scan_view_page_t *page)
 {
-    char where[CODEPLUG_NAME_LENGTH + 8];
+    char where[40];
     char buffer[16];
 
     draw_text(WIDGET_SAFE, RECENT_Y, text(TEXT_SCAN_RECENT), &font_roboto14, FONT_ALIGN_LEFT,
               THEME_COLOUR_TEXT_LABEL);
+    if (page->identified) {
+        uint32_t frequency;
+        int dbm;
+
+        for (int i = 0; (i < SCAN_VIEW_RECENT_ROWS) && page->identified(i, &frequency, where, sizeof(where), &dbm);
+             i++) {
+            int32_t y = RECENT_ROW + (i * RECENT_PITCH);
+            int32_t x;
+            int32_t right = FB_WIDTH - WIDGET_SAFE;
+
+            digit_entry_format_frequency(frequency, buffer, sizeof(buffer));
+            draw_text(WIDGET_SAFE, y, buffer, &font_roboto17_bold, FONT_ALIGN_LEFT,
+                      (i == 0) ? THEME_COLOUR_RX : THEME_COLOUR_TEXT);
+            x = WIDGET_SAFE + font_text_width(&font_roboto17_bold, buffer) + 8;
+            snprintf(buffer, sizeof(buffer), "%d", dbm);
+            draw_text(right, y, buffer, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
+            right -= font_text_width(&font_roboto17, buffer) + 6;
+            draw_text_fitted(x, y, where, &font_roboto17, right - x, THEME_COLOUR_TEXT);
+        }
+        return;
+    }
     for (int i = 0; (i < v->hit_count) && (i < SCAN_VIEW_RECENT_ROWS); i++) {
         const scan_hit_t *hit = &v->hits[i];
         int32_t y = RECENT_ROW + (i * RECENT_PITCH);

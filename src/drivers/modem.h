@@ -59,7 +59,8 @@ uint8_t modem_rx_volume(void);           // the level the DMR engine must keep w
 void modem_set_rx_volume(uint8_t level); // the knob's level: 0 - 100 (a percentage)
 uint16_t modem_rx_gain(void);            // that level as an amplitude in 1 / 256 (the taper), for the players
 #endif
-void modem_mic_gain(uint8_t gain);                   // GCR_ADCL: the codec's mic gain (DMR's setting, SSB)
+void modem_mic_gain(uint8_t gain);                   // the codec's mic for SSB: 20 dB boost + gain (the digital mic setting)
+void modem_digital_mic_gain(uint8_t gain);           // the digital modes': 10 dB under modem_mic_gain()
 
 #define MODEM_BEEP_BLOCK 32 // bytes: 16 samples
 void modem_beep(bool on);                            // the prompt path to the DAC (the FM audio path off meanwhile)

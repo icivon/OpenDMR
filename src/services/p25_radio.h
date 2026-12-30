@@ -58,6 +58,7 @@ void p25_radio_rx_retuned(void);
 bool p25_radio_control_heard(void);
 bool p25_radio_call(p25_call_t *out); // the call now (false: none)
 #define P25_LCO_UNIT 3 // the link control of a unit to unit call
+#define P25_MFID_MOTOROLA 0x90 // a link control in Motorola's own format
 // Its talk group, or LAST_HEARD_PC_FLAG << 24 | the called unit (a unit to unit call), as dmr_call_t.tg_or_pc
 uint32_t p25_call_tg_or_pc(const p25_call_t *call);
 // The PTT on a P25 channel: a transmission while on (the mic, IMBE, HDU / LDUs / TDU on the physical layer), back to

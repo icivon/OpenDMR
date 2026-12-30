@@ -39,7 +39,15 @@
 
 void dmr_ids_init(void); // reads the database header (again after a CPS write)
 uint32_t dmr_ids_count(void);
-bool dmr_ids_lookup(uint32_t id, char *text, size_t size);
+// The NXDN IDs (1 - 65535, a numbering of their own) are in the database too when the CPS merged RadioID's nxdn.csv
+// in (#401). The lookups below take a key, not an ID: an NXDN caller's ID with DMR_IDS_NXDN, looked up among the NXDN
+// IDs only; any other ID as it is, looked up from DMR_IDS_FIRST only (a P25 system's small unit IDs never get an NXDN
+// caller's name). dmr_ids_key() makes it
+#define DMR_IDS_NXDN      0x80000000u
+#define DMR_IDS_FIRST     1000000u // the first DMR ID (7 digits)
+#define DMR_IDS_NXDN_LAST 65535u
+uint32_t dmr_ids_key(uint8_t mode, uint32_t id); // the key of a caller of this mode (CODEPLUG_MODE_x)
+bool dmr_ids_lookup(uint32_t key, char *text, size_t size);
 
 // Ours (tools/ids/id_db.py), when it is there: a caller with its place. "" for what is not known.
 typedef struct {
@@ -50,18 +58,22 @@ typedef struct {
     char country[64];
 } dmr_ids_info_t;
 
-bool dmr_ids_info(uint32_t id, dmr_ids_info_t *info);           // false: not in it (or no database of ours)
-bool dmr_ids_country(uint32_t id, char *country, size_t size); // from the ID's first digits, in the database or not
+bool dmr_ids_info(uint32_t key, dmr_ids_info_t *info); // false: not in it (or no database of ours)
+// From a DMR ID's first digits, in the database or not; an NXDN ID's says nothing (false)
+bool dmr_ids_country(uint32_t key, char *country, size_t size);
 // The countries built in (dmr_countries.c, tools/ids/id_db.py countries): a name by its number ("" for none), and the
 // country of a callsign by the ITU's call sign series ("" when not a callsign or no country's: YSF's callers)
 const char *dmr_country_name(uint8_t number);
 const char *dmr_country_of_callsign(const char *callsign);
 
+// The name of the private call contact with the key's ID; false when there is none
+bool dmr_ids_contact_name(uint32_t key, char *text, size_t size);
 // The text of a caller: its private call contact or its database entry, in the order of the settings; "" when none
-void dmr_ids_caller_text(uint32_t id, char *text, size_t size);
+void dmr_ids_caller_text(uint32_t key, char *text, size_t size);
 bool dmr_ids_talker_alias_first(void); // the settings prefer the talker alias to the text
-// A caller of this mode (CODEPLUG_MODE_x) looked up in the DMR IDs and the contacts: DMR always; P25 unless "P25 ID
-// lookup" is off (its IDs are often DMR IDs on amateur systems, not elsewhere: #126); NXDN never (its own numbering)
+// A caller of this mode (CODEPLUG_MODE_x) looked up in the database and the contacts: DMR and NXDN always; P25 unless
+// "P25 ID lookup" is off (its IDs are often DMR IDs on amateur systems, not elsewhere: #126). A caller not looked up is
+// still named by a private call contact with its ID (dmr_ids_contact_name(), #401)
 bool dmr_ids_lookup_for(uint8_t mode);
 
 #endif

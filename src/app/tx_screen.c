@@ -49,6 +49,7 @@
 #include "tx_screen.h"
 #include "aprs.h"
 #include "lock_screen.h"
+#include "extra_options.h"
 
 // The card style (widgets.h), as the caller's card (qso_panel.c) but for the transmission: the label on the header
 // line, a card with the transmit colour's edge (the title large, the frequency under it), a chip under it (the TG or
@@ -64,6 +65,7 @@
 #define TIMER_Y       180
 #define TIMER_BAR_Y   240
 #define TIMER_BAR_H   8
+#define POSITION_Y    250 // the own GPS position (Display options), under the timer bar
 // The refused page, no cards: the reason large in the warning (or transmit) colour, the hint under it, a separator,
 // then what was to be transmitted (the title, the frequency)
 #define REFUSED_RIGHT      (FB_WIDTH - WIDGET_SAFE)
@@ -74,12 +76,12 @@
 #define WHAT_FREQ_BASELINE 60 // from WHAT_Y
 #define WARNING_S          10 // the last seconds before the timeout: in the warning colour
 #define TOT_UNIT_S    15 // codeplug tot: 15 s units, 0: none
-#define TOT_BEEP_S    5  // the timeout warning (Timeout beep on): a beep each second of the last TOT_BEEP_S s
 
 #define FLAG4_WIDE 0x02
 #define TONE_BURST_HZ 1750
 #define BEEP_DMR_TX_START 0x01 // settings.beep_options
 #define BEEP_POLL_MS      10
+#define WAKING_POLL_MS    50 // DMR repeater mode: how often the wake-up answer / voice start is checked
 #define LATCH_END_MS      3000 // latched: the timeout / no repeater page closes by itself after this
 
 typedef enum {
@@ -99,6 +101,8 @@ static struct {
     tx_state_t state;
     radio_tx_check_t refused;
     uint32_t start_ms;
+    bool on_air; // the voice is on the air: the timer / timeout start only then (DMR repeater mode after it answers)
+    bool waking; // a wake-up sent, the repeater not answering yet: shown beside the timer
     bool latched; // PTT latch: the PTT was released while transmitting; a press (or RED) ends it
 } tx;
 
@@ -117,19 +121,29 @@ static struct {
 #define DTMF_STAR 14
 #define DTMF_HASH 15
 
-void tx_screen_open(const char *label, const char *title, const codeplug_channel_t *channel)
+void tx_screen_open_to(const char *label, const char *title, const codeplug_channel_t *channel,
+                       const tx_target_t *target)
 {
     ui_tune(); // the channel of the screen the PTT was pressed on, now: enter() checks it, then it transmits on it
     snprintf(tx.label, sizeof(tx.label), "%s", label ? label : "");
     snprintf(tx.title, sizeof(tx.title), "%s", title ? title : "");
     memcpy(&tx.channel, channel, sizeof(tx.channel));
-    tx_target_get(&tx.channel, &tx.target); // from the screen the PTT was pressed on
+    if (target) {
+        memcpy(&tx.target, target, sizeof(tx.target));
+    } else {
+        tx_target_get(&tx.channel, &tx.target); // from the screen the PTT was pressed on
+    }
     ui_push(&tx_screen, (void *)&tx);
+}
+
+void tx_screen_open(const char *label, const char *title, const codeplug_channel_t *channel)
+{
+    tx_screen_open_to(label, title, channel, NULL);
 }
 
 static uint32_t elapsed_s(void)
 {
-    return (systime_get_ms() - tx.start_ms) / 1000;
+    return tx.on_air ? ((systime_get_ms() - tx.start_ms) / 1000) : 0;
 }
 
 // The DTMF pair of a code 0 - 15 ("0123456789ABCD*#")
@@ -222,6 +236,8 @@ static void enter(void *arg)
     }
     tx.refused = radio_tx_check();
     tx.latched = false;
+    tx.on_air = false;
+    tx.waking = false;
     tx.state = (tx.refused == RADIO_TX_OK) ? TX_STARTING : TX_REFUSED;
     if (tx.state == TX_STARTING) {
         ui_timer_start(0); // after the first draw: start()
@@ -235,17 +251,30 @@ static bool dmr(void)
     return (tx.channel.mode == CODEPLUG_MODE_DMR);
 }
 
-// The first event after the push: the screen is on the display, now transmit (DMR direct mode: after the start beep;
+// The first event after the push: the screen is on the display, now transmit (DMR direct mode and the other digital
+// modes: after the start beep / talk permit tone; FM: after the local start tone, which would go on the air later;
 // repeater mode: the beep once the repeater answers, before the voice, as the stock firmware's TX permit tone: #579)
 static void start(void)
 {
-    bool beep = (tx.state == TX_STARTING) && dmr() && (settings.beep_options & BEEP_DMR_TX_START) &&
-                (settings.audio_prompt_mode != SOUND_PROMPT_SILENT);
+    // the user's talk permit tone in any digital mode (#364), else the DMR start beep
+    const int16_t *melody = (tx.state != TX_STARTING) ? NULL
+                          : sound_tx_start(dmr() && (settings.beep_options & BEEP_DMR_TX_START),
+                                           codeplug_mode_is_digital(tx.channel.mode) && !sequence.length);
+    bool fm = (tx.channel.mode == CODEPLUG_MODE_FM);
+
+    if ((tx.state == TX_STARTING) && fm && !sequence.length) {
+        melody = sound_tx_tone(sound_tx_tones.local_start);
+    }
+    bool beep = (melody != NULL);
     bool repeater = dmr() && dmr_repeater_mode();
 
     dmr_repeater_answer_beep(beep && repeater);
     if (beep && !repeater) {
-        sound_play(SOUND_DMR_TX_START);
+        if (fm) {
+            sound_play_volume(melody, sound_tx_tones.local_volume);
+        } else {
+            sound_play(melody);
+        }
         tx.state = TX_BEEPING;
         ui_timer_start(BEEP_POLL_MS);
         return;
@@ -255,8 +284,16 @@ static void start(void)
     } else {
         radio_transmit(true);
     }
-    tx.start_ms = systime_get_ms();
     tx.state = TX_ON;
+    if (dmr() && repeater) {
+        // Waiting for the repeater: the timer and timeout do not count until the voice is on the air
+        tx.start_ms = 0;
+        tx.on_air = false;
+        ui_timer_start(WAKING_POLL_MS);
+        return;
+    }
+    tx.start_ms = systime_get_ms();
+    tx.on_air = true;
     // a sequence: the first digit delay (x 100 ms) first, the preamble
     ui_timer_start(sequence.length ? (sequence.durations.first_digit_delay * 100U) : 1000);
 }
@@ -421,6 +458,19 @@ static bool handle(const ui_event_t *ev)
                     }
                     return true;
                 }
+                if (!tx.on_air) {
+                    if (dmr_voice_on_air()) {
+                        tx.on_air = true;
+                        tx.start_ms = systime_get_ms();
+                        ui_timer_start(1000);
+                        return true;
+                    }
+                    bool waking = dmr_repeater_waking();
+                    bool changed = (waking != tx.waking);
+                    tx.waking = waking;
+                    ui_timer_start(WAKING_POLL_MS);
+                    return changed; // drawn only when it says something else
+                }
                 if ((tot > 0) && (elapsed_s() >= tot)) {
                     stop();
                     tx.state = TX_TIMEOUT;
@@ -429,14 +479,6 @@ static bool handle(const ui_event_t *ev)
                         ui_timer_start(LATCH_END_MS);
                     }
                     return true;
-                }
-                if ((tot > 0) && (settings.tx_timeout_beep_x5_secs > 0)) {
-                    uint32_t remain = tot - elapsed_s();
-
-                    /* the last TOT_BEEP_S seconds: one beep a second (several in a row) */
-                    if ((remain >= 1) && (remain <= TOT_BEEP_S)) {
-                        sound_play(SOUND_TOT_WARN);
-                    }
                 }
                 ui_timer_start(1000 - ((systime_get_ms() - tx.start_ms) % 1000));
                 return true;
@@ -527,6 +569,9 @@ static void draw_refused(void)
     } else if (tx.refused == RADIO_TX_NO_CALLSIGN) {
         snprintf(big, sizeof(big), "%s", text(TEXT_NO_CALLSIGN));
         hint = text(TEXT_UI_NO_CALLSIGN_HINT);
+    } else if (tx.refused == RADIO_TX_NO_FWDATA) {
+        snprintf(big, sizeof(big), "%s", text(TEXT_NO_FWDATA));
+        hint = text(TEXT_UI_NO_FWDATA_HINT);
     } else {
         snprintf(big, sizeof(big), "%s", text(TEXT_OUT_OF_BAND));
         hint = text(TEXT_UI_OUT_OF_BAND_HINT);
@@ -554,8 +599,9 @@ static void draw_refused(void)
 static void draw_timer(void)
 {
     uint32_t tot = tx.channel.tot * TOT_UNIT_S;
+    bool waking = (tx.state == TX_ON) && !tx.on_air && tx.waking;
     int32_t since = (int32_t)(ui_frame_ms() - tx.start_ms); // the frame's time: the same second in each window
-    uint32_t elapsed = ((tx.state == TX_ON) && (since > 0)) ? ((uint32_t)since / 1000) : 0;
+    uint32_t elapsed = ((tx.state == TX_ON) && tx.on_air && (since > 0)) ? ((uint32_t)since / 1000) : 0;
     uint32_t seconds = (tot > 0) ? ((elapsed < tot) ? (tot - elapsed) : 0) : elapsed;
     bool warning = (tot > 0) && (seconds <= WARNING_S);
     int32_t label_y = TIMER_Y + font_roboto44_bold.ascent - font_roboto17.ascent;
@@ -564,15 +610,20 @@ static void draw_timer(void)
     snprintf(buffer, sizeof(buffer), "%lu:%02lu", (unsigned long)(seconds / 60), (unsigned long)(seconds % 60));
     draw_text(WIDGET_SAFE, TIMER_Y, buffer, &font_roboto44_bold, FONT_ALIGN_LEFT,
               warning ? THEME_COLOUR_WARNING : THEME_COLOUR_TEXT);
-    if (tot > 0) {
+    if (waking) {
+        draw_text(FB_WIDTH - WIDGET_SAFE, label_y, text(TEXT_UI_WAKING_REPEATER), &font_roboto17, FONT_ALIGN_RIGHT,
+                  THEME_COLOUR_TEXT_LABEL);
+    } else if (tot > 0) {
         snprintf(buffer, sizeof(buffer), "%s %lu:%02lu", text(TEXT_UI_TIME_LEFT_OF), (unsigned long)(tot / 60),
                  (unsigned long)(tot % 60));
         draw_text(FB_WIDTH - WIDGET_SAFE, label_y, buffer, &font_roboto17, FONT_ALIGN_RIGHT, THEME_COLOUR_TEXT_LABEL);
-        level_bar_draw(WIDGET_SAFE, TIMER_BAR_Y, FB_WIDTH - (2 * WIDGET_SAFE), TIMER_BAR_H,
-                       (int)((seconds * 100) / tot), warning ? THEME_COLOUR_WARNING : THEME_COLOUR_TX);
     } else {
         draw_text(FB_WIDTH - WIDGET_SAFE, label_y, text(TEXT_UI_ELAPSED), &font_roboto17, FONT_ALIGN_RIGHT,
                   THEME_COLOUR_TEXT_LABEL);
+    }
+    if (tot > 0) {
+        level_bar_draw(WIDGET_SAFE, TIMER_BAR_Y, FB_WIDTH - (2 * WIDGET_SAFE), TIMER_BAR_H,
+                       (int)((seconds * 100) / tot), warning ? THEME_COLOUR_WARNING : THEME_COLOUR_TX);
     }
 }
 
@@ -631,6 +682,9 @@ static void draw(void)
         chip_add(ICONS_COUNT, cc, THEME_COLOUR_TEXT_DIM, false);
     }
     draw_timer();
+    if (extra_option(EXTRA_OPTION_OWN_POSITION)) {
+        own_position_draw(POSITION_Y, OWN_POSITION_ROW_H, &font_roboto20); // the own GPS position, to read it out (#681)
+    }
     draw_bottom();
 }
 

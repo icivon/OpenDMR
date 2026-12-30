@@ -45,6 +45,8 @@
 #include "sms_screen.h"
 #include "extra_options.h"
 #include "ssb_tx.h"
+#include "scan_zones.h"
+#include "codeplug_text.h"
 
 #define BAND_LIMITS_MODES     3 // off, on (the legacy bands), from the CPS
 #define CAPTURE_TIMEOUT_MIN   2 // s
@@ -351,26 +353,146 @@ static const ui_custom_t p25_hang = {
     .change = p25_hang_change,
 };
 
+// Scan zones (#586): the zones the "all channels" scan covers, each switched on or off in a list (scan_zones.c);
+// "All" when none is chosen
+static int scan_zone_count(void)
+{
+    return codeplug_zone_count() - 1; // not "all channels" (the last one)
+}
+
+static codeplug_zone_t scan_zone; // 176 bytes: not on the UI task's stack
+static codeplug_channel_t priority_channel;
+
+static void scan_zone_name(int index, char *buffer, size_t size)
+{
+    if (codeplug_get_zone(index, &scan_zone)) {
+        codeplug_text_name(scan_zone.name, CODEPLUG_NAME_LENGTH, buffer, size);
+    } else {
+        snprintf(buffer, size, "--");
+    }
+}
+
+static void scan_zone_value(int index, char *buffer, size_t size)
+{
+    bool on = codeplug_get_zone(index, &scan_zone) && scan_zones_has(scan_zone.index);
+
+    snprintf(buffer, size, "%s", text(on ? TEXT_ON : TEXT_OFF));
+}
+
+static void scan_zone_pick(int index)
+{
+    if (codeplug_get_zone(index, &scan_zone)) {
+        scan_zones_set(scan_zone.index, !scan_zones_has(scan_zone.index));
+        ui_redraw();
+    }
+}
+
+static const ui_pick_list_t scan_zones_list = {
+    .title = TEXT_SCAN_ZONES,
+    .icon = ICONS_ZONE,
+    .count = scan_zone_count,
+    .name = scan_zone_name,
+    .value = scan_zone_value,
+    .pick = scan_zone_pick,
+};
+
+static void scan_zones_format(char *buffer, size_t size)
+{
+    int n = scan_zones_count();
+
+    if (n == 0) {
+        snprintf(buffer, size, "%s", text(TEXT_ALL));
+    } else {
+        snprintf(buffer, size, "%d", n);
+    }
+}
+
+static void scan_zones_select(void)
+{
+    ui_push(&pick_list_screen, (void *)&scan_zones_list);
+}
+
+static const ui_custom_t scan_zones_item = {
+    .format = scan_zones_format,
+    .select = scan_zones_select,
+};
+
+// Priority channel (#548, scan_zones.c): Off or a channel in use, LEFT / RIGHT and the knob step through them
+static void scan_priority_format(char *buffer, size_t size)
+{
+    int number = scan_priority_channel();
+    char name[48];
+
+    if ((number == 0) || !codeplug_get_channel(number, &priority_channel)) {
+        snprintf(buffer, size, "%s", text(TEXT_OFF));
+        return;
+    }
+    codeplug_text_name(priority_channel.name, CODEPLUG_NAME_LENGTH, name, sizeof(name));
+    snprintf(buffer, size, "%d %s", number, name);
+}
+
+static void scan_priority_change(int direction, uint8_t modifiers)
+{
+    int number = scan_priority_channel();
+
+    (void)modifiers;
+    if (number == 0) {
+        number = (direction > 0) ? CODEPLUG_CHANNELS_MIN - 1 : CODEPLUG_CHANNELS_MAX + 1;
+    }
+    for (number += direction; (number >= CODEPLUG_CHANNELS_MIN) && (number <= CODEPLUG_CHANNELS_MAX); number += direction) {
+        if (codeplug_channel_in_use(number)) {
+            break;
+        }
+    }
+    scan_priority_set(number); // past the first or the last: Off
+}
+
+static const ui_custom_t scan_priority = {
+    .format = scan_priority_format,
+    .change = scan_priority_change,
+};
+
+// DMR call alerts and radio checks answered (call_alert.c, #771)
+static void dmr_answer_format(char *buffer, size_t size)
+{
+    snprintf(buffer, size, "%s", text(extra_options_dmr_auto_answer() ? TEXT_ON : TEXT_OFF));
+}
+
+static void dmr_answer_change(int direction, uint8_t modifiers)
+{
+    (void)modifiers;
+    extra_options_set_dmr_auto_answer(direction > 0);
+}
+
+static const ui_custom_t dmr_answer = {
+    .format = dmr_answer_format,
+    .change = dmr_answer_change,
+    .is_bool = true,
+};
+
 static const ui_item_t radio_options_items[] = {
-    {TEXT_BAND_LIMITS, ICONS_COUNT, UI_ITEM_CUSTOM, &band_limits, NULL},
-    {TEXT_DMR_FILTER_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &capture_timeout, NULL},
+    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &options_scan_mode, NULL, TEXT_SCAN},
     {TEXT_SCAN_DELAY, ICONS_COUNT, UI_ITEM_NUMBER, &options_scan_delay, NULL},
     {TEXT_SCAN_DWELL_TIME, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_dwell, NULL},
-    {TEXT_SCAN_MODE, ICONS_COUNT, UI_ITEM_CHOICE, &options_scan_mode, NULL},
+    {TEXT_SCAN_ZONES, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_zones_item, NULL},
+    {TEXT_SCAN_PRIORITY, ICONS_COUNT, UI_ITEM_CUSTOM, &scan_priority, NULL},
     {TEXT_SCAN_ON_BOOT, ICONS_COUNT, UI_ITEM_BIT, &scan_on_boot, NULL},
-    {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen, NULL},
-    {TEXT_SQUELCH_VHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_vhf, NULL},
+    {TEXT_SQUELCH_VHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_vhf, NULL, TEXT_SQUELCH},
     {TEXT_SQUELCH_220, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_220, NULL},
     {TEXT_SQUELCH_UHF, ICONS_COUNT, UI_ITEM_CUSTOM, &squelch_uhf, NULL},
-    {TEXT_PTT_TOGGLE, ICONS_COUNT, UI_ITEM_BIT, &ptt_toggle, NULL},
-    {TEXT_PRIVATE_CALL_HANDLING, ICONS_COUNT, UI_ITEM_CHOICE, &private_calls, NULL},
-    {TEXT_DEFAULT_POWER, ICONS_COUNT, UI_ITEM_CUSTOM, &default_power, NULL},
+    {TEXT_DEFAULT_POWER, ICONS_COUNT, UI_ITEM_CUSTOM, &default_power, NULL, TEXT_GROUP_TRANSMIT},
     {TEXT_POWER_TO_ALL, ICONS_COUNT, UI_ITEM_CUSTOM, &power_to_all, NULL},
     {TEXT_USER_POWER, ICONS_COUNT, UI_ITEM_CUSTOM, &user_power, NULL},
+    {TEXT_PTT_TOGGLE, ICONS_COUNT, UI_ITEM_BIT, &ptt_toggle, NULL},
+    {TEXT_BAND_LIMITS, ICONS_COUNT, UI_ITEM_CUSTOM, &band_limits, NULL},
+    {TEXT_SSB_TX, ICONS_COUNT, UI_ITEM_CUSTOM, &ssb_tx_item, NULL},
+    {TEXT_PRIVATE_CALL_HANDLING, ICONS_COUNT, UI_ITEM_CHOICE, &private_calls, NULL, TEXT_GROUP_DIGITAL},
+    {TEXT_DMR_FILTER_TIMEOUT, ICONS_COUNT, UI_ITEM_NUMBER, &capture_timeout, NULL},
     {TEXT_DMR_CRC, ICONS_COUNT, UI_ITEM_BIT, &dmr_crc, NULL},
+    {TEXT_DMR_AUTO_ANSWER, ICONS_COUNT, UI_ITEM_CUSTOM, &dmr_answer, NULL},
     {TEXT_SMS_FORMAT, ICONS_COUNT, UI_ITEM_CUSTOM, &sms_format_item, NULL},
     {TEXT_P25_HANG, ICONS_COUNT, UI_ITEM_CUSTOM, &p25_hang, NULL},
-    {TEXT_SSB_TX, ICONS_COUNT, UI_ITEM_CUSTOM, &ssb_tx_item, NULL},
+    {TEXT_BOOT_SCREEN, ICONS_COUNT, UI_ITEM_BIT, &boot_screen, NULL, TEXT_GROUP_OTHER},
 };
 
 const ui_list_t radio_options = {

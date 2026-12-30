@@ -57,7 +57,7 @@ typedef struct {
     int16_t dual_watch_path[2]; // channel number (1 ..), -1 VFO A, -2 VFO B, 0 none
     uint16_t aprs_beaconing_settings_part2;
     uint8_t tx_power_level;
-    uint8_t tx_timeout_beep_x5_secs;
+    uint8_t tx_timeout_beep_x5_secs; // not used any more (a beep while transmitting goes on the air); kept for its place
     uint8_t beep_volume_divider;
     uint8_t mic_gain_dmr;
     uint8_t mic_gain_fm;
@@ -89,11 +89,13 @@ typedef struct {
     uint8_t battery_calibration;    // 0.1 V units, lower 4 bits, 5 is none (general_options.c)
     uint8_t squelch_defaults[SETTINGS_SQUELCH_BANDS];
     uint8_t eco_level;
-    uint8_t apo; // 30 minute units
+    uint8_t auto_sleep; // 30 minute units (the stock auto power off's byte)
     uint8_t keypad_timer_long;
     uint8_t keypad_timer_repeat;
     uint8_t autolock_timer; // minutes
     uint8_t gps;
+    uint8_t tone_controls; // bass (bits 3:0) and treble (7:4), signed steps of 2 dB (tone_control.h); the
+                           // main firmware's padding byte, 0 there
 } settings_t;
 
 extern settings_t settings;
@@ -109,7 +111,7 @@ bool settings_valid(void); // the magic number is right
 #define SETTINGS_BIT_SCAN_ON_BOOT       (1UL << 7)
 #define SETTINGS_BIT_SATELLITE_AUTO     (1UL << 9) // BIT_SATELLITE_MANUAL_AUTO: set is auto
 #define SETTINGS_BIT_DMR_CRC_IGNORED    (1UL << 12)
-#define SETTINGS_BIT_APO_WITH_RF        (1UL << 13)
+#define SETTINGS_BIT_SLEEP_WITH_RF      (1UL << 13)
 #define SETTINGS_BIT_SAFE_POWER_ON      (1UL << 14)
 #define SETTINGS_BIT_AUTO_NIGHT         (1UL << 15)
 #define SETTINGS_BIT_SECONDARY_LANGUAGE (1UL << 19) // Chinese, without the language block (language.c)

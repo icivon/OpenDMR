@@ -73,5 +73,5 @@ Suggestions are welcome in the [issues](https://github.com/va3bpf/OpenDMR/issues
 
 ## Being considered (needs much time and test equipment)
 
-- NXDN96, NXDN trunking and encryption
+- NXDN trunking and encryption, NXDN96 EFR voice
 - P25 encryption (DES / AES), trunking, Phase 2 (TDMA)

@@ -29,16 +29,33 @@
 #ifndef DM32_MDC1200_H
 #define DM32_MDC1200_H
 
+#include <stdbool.h>
 #include <stdint.h>
 
 // MDC1200 (Motorola's 1200 baud FFSK signalling, the "brrp" of the old handhelds) single packets, ready for the
 // FD6818's FFSK 1200 / 1800 Hz transmitter (trx_tx_fsk()): the preamble, the sync, the coded data
 #define MDC1200_PACKET_SIZE 22
 
+#define MDC1200_OP_EMERGENCY 0x00
 #define MDC1200_OP_PTT_ID   0x01 // with MDC1200_ARG_PRE: at the start of a transmission; with _POST: at its end
 #define MDC1200_ARG_PRE     0x80
 #define MDC1200_ARG_POST    0x00
 
 void mdc1200_encode(uint8_t packet[MDC1200_PACKET_SIZE], uint8_t op, uint8_t arg, uint16_t unit_id);
+
+// Receiving (#472): the FD6818's FFSK receiver finds the sync (MDC1200_RX_SYNC: its last 4 bytes as they go on the air,
+// either polarity) and gives the MDC1200_CODED_SIZE bytes after it as they came: in the polarity sent here, or
+// inverted (mdc_rx.c tries both)
+#define MDC1200_CODED_SIZE 14
+extern const uint8_t MDC1200_RX_SYNC[4];
+
+typedef struct {
+    uint8_t op;
+    uint8_t arg;
+    uint16_t unit_id; // shown as 4 hex digits (our transmitter sends the DMR ID's last 4 digits that way)
+} mdc1200_packet_t;
+
+// The coded bytes after the sync to the packet: false when its CRC fails after the error correction
+bool mdc1200_decode(const uint8_t coded[MDC1200_CODED_SIZE], mdc1200_packet_t *packet);
 
 #endif

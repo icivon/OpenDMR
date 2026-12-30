@@ -29,8 +29,9 @@
 /*
  * OpenDMR, service: the D-STAR receiver (dstar_radio.h, dstar/README.md).
  *
- * As the YSF receiver (ysf_radio.c): the modem records its AF input (the FD6818's discriminator, 8 kHz, no
- * de-emphasis) in halves of 256 samples; the software receivers' task (afrx.c) gives each half to dstar_demod.c
+ * As the YSF receiver (ysf_radio.c): the modem records its AF input (the FD6818's discriminator, no de-emphasis) at
+ * 38.4 kHz, the 1 ms tick takes it at 19.2 kHz (p25_phy.c AFREC_19K2); the software receivers' task (afrx.c) gives
+ * those every 1 ms to dstar_demod.c
  * (GMSK), whose bits go into dstar_core.c. Each voice frame's AMBE 3600x2400 goes through our vocoder into the
  * playback's queue of 20 ms frames (voice_play.c, the prompt FIFO).
  *
@@ -41,8 +42,8 @@
  * Transmit (transmit(), the PTT): the recording stopped, the mic's 20 ms frames through our vocoder's D-STAR encoder:
  * the bit sync, the frame sync, the header (from the radio's callsign; YOUR, MY2 and the repeater or hotspot from the
  * D-STAR settings block and the channel's flag: route()), voice frames with the header resent and the settings' message
- * in their slow data, the end pattern; the bits through the P25 physical layer's transmit FIFO (4800 symbols/s,
- * only +3 and -3), the modem's 4FSK level scaled to D-STAR's +-1.2 kHz (dstar_tx_dev).
+ * in their slow data, the end pattern; the bits through the P25 physical layer's transmit FIFO (4800 a second, as +3
+ * and -3), shaped as GMSK by the software and sent by the baseband's FM path at 38.4 kHz (p25_phy_tx_shape()).
  *
  * The receiver's state lives in the AMBE overlay's RAM after the vocoder's (ckcpu.ld .dstar_rx, as YSF's).
  */
@@ -54,11 +55,13 @@
 #include "task.h"
 #include "systime.h"
 #include "vocoder.h"
+#include "modem.h"
 #include "p25_phy.h"
 #include "p25_radio.h"
 #include "dstar_core.h"
 #include "dstar_demod.h"
 #include "dstar_radio.h"
+#include "dstar_lists.h"
 #include "ui.h"
 #include "last_heard.h"
 #include "voice_play.h"
@@ -89,6 +92,8 @@ static dstar_call_t call;
 static uint32_t rx_frames_logged; // voice frames of the call in the delay log
 static bool header_seen; // this transmission's header received (voice frames follow it), until the end / lost
 static TickType_t last_frame;
+static volatile bool heard;          // a header or a voice frame since the start (the scan)
+static volatile TickType_t heard_at;
 
 /* ---- the call ---- */
 
@@ -188,6 +193,8 @@ static void on_voice(void)
         }
     }
     last_frame = xTaskGetTickCount();
+    heard_at = last_frame;
+    heard = true;
     voice(rx.voice);
     if (rx.header_resent) {
         take_header();
@@ -222,6 +229,8 @@ static void on_bit(void *ctx, int bit)
         p25_ev_log(73, rx.header_ok); // the delay log: a header received (arg: its P_FCS right)
         header_seen = rx.header_ok;
         if (rx.header_ok) {
+            heard_at = xTaskGetTickCount();
+            heard = true;
             call_begin();
             take_header();
         }
@@ -295,9 +304,21 @@ static void end_call(void)
 
 #define TX_LEAD_MAX 640 // bits of bit sync at most (133 ms; tx_bits_buf holds 660)
 
-// the 4FSK level (MODEM_MOD_SCALE_ONE 1024: P25's +-1.8 kHz) for D-STAR's +-1.2 kHz (GMSK, h 0.5 at 4800 bit/s): only
-// the outer symbols are sent (a 1 +3, a 0 -3); the chip shapes them with its raised cosine, not D-STAR's Gaussian
-volatile uint32_t dstar_tx_dev = 683;
+// the 4FSK level (MODEM_MOD_SCALE_ONE 1024: P25's +-1.8 kHz) for D-STAR (GMSK, h 0.5 at 4800 bit/s: +-1.2 kHz in a run
+// of the same bits, about 1.08 kHz where they alternate). Only the outer symbols are sent (a 1 +3, a 0 -3); the chip
+// shapes them with its root raised cosine, not D-STAR's Gaussian, and alternating bits go 1.4 times as far as a run:
+// 683 has the run right (1.24 kHz) but 1.72 kHz for alternating bits, and an IC-705 received none of it (#760).
+// 470: 0.85 and 1.18 kHz. The IC-705 took 300 to 525 (400 to 525 also +-900 Hz off), 560 now and then, 600 never
+volatile uint32_t dstar_tx_dev = 470;
+// GMSK, BT 0.5: a bit's Gaussian pulse is three bits long
+static const int16_t gmsk_pulse[24] = {
+    1, 4, 19, 69, 202, 488, 981, 1666,
+    2429, 3110, 3589, 3825, 3825, 3589, 3110, 2429,
+    1666, 981, 488, 202, 69, 19, 4, 1,
+};
+static const p25_phy_shape_t gmsk = {gmsk_pulse, 8, 3, {0, 1, 0, -1}};
+volatile uint32_t dstar_tx_gmsk = 1714; // GMSK, the FM path's units: a run at 1200 Hz, alternating bits 1040 Hz
+                                        // (measured 2026-12-26); 0: the modem's 4FSK at dstar_tx_dev
 volatile uint32_t dstar_tx_low_power;    // not 0: 50 mW (tests with the radios side by side)
 // bits of bit sync (1010...) before the frame sync: the standard's 64 (13 ms); the hotspot (MMDVM_HS) received the
 // header with 32 to 320, 3 of 3 each. 160 cost 20 ms of voice delay for nothing (2026-12-03: 310 - 326 ms PTT to voice)
@@ -309,10 +330,18 @@ volatile uint32_t dstar_tx_stats[4];     // calls, frames, the longest AMBE enco
 /* ---- the route: the settings and the channel's flag ---- */
 
 static volatile bool via_repeater;
+static volatile uint8_t repeater_number; // the channel's (#592): 0 the settings', else of the D-STAR repeater list
+static char your_picked[9];              // YOUR picked on the radio (#524), "" none: the settings'
 
-void dstar_radio_set_channel(bool on)
+void dstar_radio_set_channel(bool on, int repeater)
 {
     via_repeater = on;
+    repeater_number = (uint8_t)(((repeater > 0) && (repeater <= DSTAR_REPEATERS_MAX)) ? repeater : 0);
+}
+
+void dstar_radio_set_your(const char *your)
+{
+    snprintf(your_picked, sizeof(your_picked), "%s", your ? your : "");
 }
 
 // n characters of a settings field into out (n + 1): NUL and 0xFF (never written) as spaces, trailing spaces cut
@@ -338,25 +367,44 @@ static void dstar_settings_load(dstar_settings_t *s)
     }
 }
 
-void dstar_radio_repeater(char *out, int size)
+// A repeater's callsign and module: that number of the list when it has it, else the settings' (false: none)
+static bool repeater_of(int number, const dstar_settings_t *s, char call[9], char *module)
+{
+    if ((number > 0) && dstar_repeater_get(number, call, module)) {
+        return true;
+    }
+    field(s->rpt_call, 8, call);
+    *module = s->module;
+    return call[0] && (s->module >= 'A') && (s->module <= 'Z');
+}
+
+void dstar_radio_repeater(int number, char *out, int size)
 {
     dstar_settings_t s;
-    char call[9];
+    char call[9], module;
     dstar_settings_load(&s);
-    field(s.rpt_call, 8, call);
-    if (call[0] && (s.module >= 'A') && (s.module <= 'Z')) {
-        snprintf(out, (size_t)size, "%s %c", call, s.module);
+    if (repeater_of(number, &s, call, &module)) {
+        snprintf(out, (size_t)size, "%s %c", call, module);
     } else {
         snprintf(out, (size_t)size, "-");
     }
 }
 
+// The settings' YOUR read once: the screens ask on every draw, and the settings change only with a CPS write (a
+// restart after)
 const char *dstar_radio_your(void)
 {
     static char your[9];
-    dstar_settings_t s;
-    dstar_settings_load(&s);
-    field(s.your, 8, your);
+    static bool loaded = false;
+    if (your_picked[0]) {
+        return your_picked;
+    }
+    if (!loaded) {
+        dstar_settings_t s;
+        dstar_settings_load(&s);
+        field(s.your, 8, your);
+        loaded = true;
+    }
     return your[0] ? your : "CQCQCQ";
 }
 
@@ -373,10 +421,9 @@ static void route(dstar_route_t *r, char *msg)
     memset(r, 0, sizeof(*r));
     snprintf(r->your, sizeof(r->your), "%s", dstar_radio_your());
     field(s.my2, 4, r->my2);
-    char call[9];
-    field(s.rpt_call, 8, call);
-    if (via_repeater && call[0] && (s.module >= 'A') && (s.module <= 'Z')) {
-        snprintf(r->rpt1, sizeof(r->rpt1), "%-7.7s%c", call, s.module); // "VA3BPF B"
+    char call[9], module;
+    if (via_repeater && repeater_of(repeater_number, &s, call, &module)) {
+        snprintf(r->rpt1, sizeof(r->rpt1), "%-7.7s%c", call, module); // "VA3BPF B"
         snprintf(r->rpt2, sizeof(r->rpt2), "%-7.7sG", call);            // "VA3BPF G"
     } else {
         strcpy(r->rpt1, "DIRECT");
@@ -414,7 +461,8 @@ static void transmit(void)
 {
     p25_ev_log(70, 0); // the delay log (p25_radio.c): D-STAR transmit() begins (the mic on)
     vocoderReset();
-    afrx_fifo_prepare(dstar_tx_dev);
+    afrx_fifo_prepare(dstar_tx_gmsk ? MODEM_MOD_SCALE_ONE : dstar_tx_dev);
+    p25_phy_tx_shape(&gmsk, dstar_tx_gmsk);
     dstar_tx_stats[0]++;
     dstar_tx_stats[1] = 0;
 
@@ -488,9 +536,15 @@ bool dstar_radio_transmitting(void)
     return afrx_transmitting();
 }
 
+// the recording's samples until the task reads them (p25_phy.c afrec_ring(): the 1 ms tick writes)
+#define REC_RING 1024
+static int16_t rec_ring[REC_RING] OVERLAY_BSS;
+
 static const afrx_ops_t ops = {
     .bw = AFREC_BW_FLAT, // no band-pass, no de-emphasis
-    .read_parts = true,
+    .rate = AFREC_19K2, // the recording at 19.2 kHz (p25_phy.c)
+    .ring = rec_ring,
+    .ring_n = REC_RING,
     .overlay = OVERLAY_AMBE,
     .play = &play_cfg,
     .rx_init = rx_init,
@@ -507,7 +561,14 @@ static const afrx_ops_t ops = {
 
 void dstar_radio_start(void)
 {
-    (void)afrx_start(&ops);
+    if (afrx_start(&ops)) {
+        heard = false;
+    }
+}
+
+bool dstar_radio_heard_within(uint32_t ms)
+{
+    return heard && ((xTaskGetTickCount() - heard_at) < pdMS_TO_TICKS(ms));
 }
 
 void dstar_radio_stop(void)

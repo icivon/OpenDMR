@@ -44,11 +44,18 @@
  * A / B).
  * A scan started there pauses the dual watch (the radio has one receiver): the home screen scans, the dual watch is
  * back when the scan stops (dual_watch_scan_ended(), on the channel it stopped on). The pause is in RAM only: the
- * option stays on, also over a power off during the scan (#198, #204). SK2 + the right key turns it off ("Close" on
- * its soft key while SK2 is held). Off: the home screen is the selected path.
+ * option stays on, also over a power off during the scan (#198, #204). The dual watch key (KEYMAP_DUAL_WATCH, SK2 +
+ * the right key unless set otherwise) turns it off ("Close" on its soft key while SK2 is held), and on from the home
+ * screens. Off: the home screen is the selected path.
  *
  * The PTT: always on the selected path, the one chosen with UP / DOWN; a signal on the other path never moves it
  * (#574: the user's choice, not what is heard).
+ *
+ * The last call of each path (#734): after its signal, who called and at what time (from the next day on: the date) in
+ * the detail line's place, till the PTT there or the path changed. The green card stays for a signal that is there now.
+ *
+ * A P25 trunking path (#459): its control channel heard (CC, as the home screen's) and its signal, measured while the
+ * radio is on it and shown until it is watched again, so both stay on its card while the other path is listened to.
  */
 
 #include <stdio.h>
@@ -66,6 +73,7 @@
 #include "radio.h"
 #include "dmr.h"
 #include "frame_values.h"
+#include "datetime.h"
 #include "dmr_ids.h"
 #include "last_heard.h"
 #include "tones.h"
@@ -80,6 +88,8 @@
 #include "dual_watch.h"
 #include "p25_radio.h"
 #include "nxdn_id.h"
+#include "scan.h"
+#include "tetra_radio.h"
 
 #define BIT_DUAL_WATCH    (1UL << 10) // BIT_DUAL_WATCH (BIT_UNUSED_1)
 #define BIT_DW_TX_1       (1UL << 25) // the selected path: the first (neither, older settings: the first too)
@@ -94,6 +104,8 @@
 #define DW_CHECK_DMR_MS   1500  // sync seen: time for the voice (1 superframe + 1 timeslot, 4 times)
 #define DW_HANG_MS        3000  // after the signal, on that path, for the answer
 #define DW_REDRAW_RX_MS   250
+#define DW_CC_SHOWN_MS    1500  // a trunking path's CC, after its control channel was last heard (2 dwells and more)
+#define LAST_CALL_FM_MS   1000 // an analog signal with no caller known: a call from this long (not a squelch crash)
 #define SQUELCH_MIN          1 // codeplug sql: 0 the band default, 1 .. 21: 0 .. 100 % (as the channel screen)
 #define SQUELCH_PERCENT_STEP 5
 
@@ -125,6 +137,8 @@ typedef struct {
     uint32_t talk_group; // DMR: the contact of the channel, or the first of its RX group; the selected: its target
     char name[((CODEPLUG_NAME_LENGTH / 2) * 3) + 1]; // UTF-8: 8 Chinese characters (16 bytes of GB2312) need 24
     bool vfo;
+    bool list_only; // receive only, on its TG list's first TG (tx_target_t list_only, #459): the list's name shown
+    char list[((CODEPLUG_NAME_LENGTH / 2) * 3) + 1];
 } path_t;
 
 static path_t paths[2];
@@ -132,6 +146,7 @@ static uint16_t nxdn_src; // our NXDN ID, read with the paths (nxdn_id_get() rea
 static int current = 0;
 static state_t state = STATE_WATCHING;
 static uint32_t state_ms;  // when the path was tuned, or the state started
+static uint32_t tuned_ms;  // when the path was tuned
 static uint32_t signal_ms; // the last time the signal was there
 static uint32_t redraw_ms;
 static bool opening = false;     // turned on: the home screen's channel or VFO becomes the selected path, on top
@@ -147,6 +162,28 @@ static struct {
 // The zone each channel path was picked in, to go back to it when the path is selected (#457). In RAM only (the
 // settings keep the paths' channels): after a power off, the zone in use (channel_screen_select())
 static int16_t path_zone[2] = {-1, -1};
+// A path whose signal is on the air all the time, measured while the radio is on it: a P25 trunking path's control
+// channel (#459: when it was last heard too), a TETRA cell's downlink (#721); for the frequency it was measured on (0:
+// none). What the cards show of it, to redraw when that changes
+static struct {
+    uint32_t freq;
+    uint32_t cc_ms; // 0: not heard
+    int16_t dbm;
+    bool cc_drawn;
+    int8_t s_drawn; // S units, then over S9 in 10 dB steps
+} trunk[2];
+
+// The last call heard on each path (note_call()), for the channel or VFO and the frequency it was heard on
+static struct {
+    uint32_t freq; // 0: none
+    uint32_t at;   // when its signal ended, as datetime_shown(); 0: the clock not set
+    int16_t ref;
+    bool drawn;                     // last_call_shown() on the card, to redraw when it changes
+    char who[LAST_HEARD_TEXT_SIZE]; // "": not known
+} last_call[2];
+static bool noting = false;   // the signal received on this path, or the hang after it: a call to note
+static bool call_new = false; // nothing of it noted yet
+static uint32_t receiving_ms; // since when it is received
 
 bool dual_watch_is_on(void)
 {
@@ -159,6 +196,7 @@ void dual_watch_set(bool on)
     opening = on && !dual_watch_is_on();
     if (on != dual_watch_is_on()) {
         memset(kept, 0, sizeof(kept)); // on or off: the channels' squelch as they have it
+        memset(last_call, 0, sizeof(last_call));
     }
     settings_set_option(BIT_DUAL_WATCH, on);
     settings_changed(); // kept over power off (#176)
@@ -277,10 +315,12 @@ static void load_path(int i)
         snprintf(p->name, sizeof(p->name), "VFO %c", (n == 1) ? 'B' : 'A');
     }
     p->talk_group = 0; // DMR: none, shown and sent as TG 9 (DMR_DEFAULT_TG)
+    p->list_only = false;
     if (p->channel.mode == CODEPLUG_MODE_NXDN) {
         p->talk_group = 1; // NXDN: TG 1 when nothing is set (tx_target_apply())
         nxdn_src = nxdn_id_get();
-    } else if ((p->channel.mode != CODEPLUG_MODE_DMR) && (p->channel.mode != CODEPLUG_MODE_P25)) {
+    } else if ((p->channel.mode != CODEPLUG_MODE_DMR) && (p->channel.mode != CODEPLUG_MODE_P25) &&
+               (p->channel.mode != CODEPLUG_MODE_TETRA)) {
         return;
     }
     if (home) {
@@ -290,14 +330,27 @@ static void load_path(int i)
         if (target.id != 0) {
             p->talk_group = target.id;
         }
+        if (target.list_only) {
+            p->list_only = true;
+            // a codeplug name: fits (24 bytes of UTF-8 at most, codeplug_text_name())
+            snprintf(p->list, sizeof(p->list), "%.*s", (int)(sizeof(p->list) - 1), target.name);
+        }
     } else {
+        bool from_list = false;
+
         if ((p->channel.rx_group_list != 0) && codeplug_get_rx_group(p->channel.rx_group_list, &group) &&
             (group.contact_count > 0) && codeplug_get_contact(group.contacts[0], &contact)) {
             p->talk_group = contact.id;
+            from_list = true;
         }
         if ((p->channel.contact != 0) && codeplug_get_contact(p->channel.contact, &contact)) {
             p->talk_group = contact.id |
                             ((contact.call_type == CODEPLUG_CALL_PRIVATE) ? ((uint32_t)TX_TARGET_PC_FLAG << 24) : 0);
+            from_list = false;
+        }
+        if (from_list && codeplug_channel_rx_only(&p->channel)) {
+            p->list_only = true;
+            codeplug_text_name(group.name, CODEPLUG_NAME_LENGTH, p->list, sizeof(p->list));
         }
     }
     if ((p->channel.mode == CODEPLUG_MODE_P25) && ((p->talk_group == 0) || (p->talk_group > 0xFFFF))) {
@@ -318,16 +371,16 @@ static void load_paths(void)
     }
 }
 
-// A path's target for the radio: DMR its TX ID, P25 its NAC and talk group (trunk following's too), NXDN its RAN and
-// group or unit (16 bits, else TG 1), M17 its CAN, YSF its DG-ID, D-STAR its route; the selected one
-// the home screen's, set when its channel is asked (tx_target_apply(): also when the other path is on the radio, so
-// it is set again after each event, radio_channel())
+// A path's target for the radio: DMR its TX ID (TETRA too: its group filter's), P25 its NAC and talk group (trunk
+// following's too), NXDN its RAN and group or unit (16 bits, else TG 1), M17 its CAN, YSF its DG-ID, D-STAR its route;
+// the selected one the home screen's, set when its channel is asked (tx_target_apply(): also when the other path is on
+// the radio, so it is set again after each event, radio_channel())
 static void path_target(int i)
 {
     if ((i == selected()) && home_channel()) {
         return; // asking the home screen for its channel gave the radio its target
     }
-    if (paths[i].channel.mode == CODEPLUG_MODE_DMR) {
+    if ((paths[i].channel.mode == CODEPLUG_MODE_DMR) || (paths[i].channel.mode == CODEPLUG_MODE_TETRA)) {
         dmr_set_tx_id(paths[i].talk_group);
     } else if (paths[i].channel.mode == CODEPLUG_MODE_P25) {
         p25_radio_set_target(codeplug_p25_nac(&paths[i].channel), (uint16_t)paths[i].talk_group);
@@ -340,9 +393,10 @@ static void path_target(int i)
     } else if (paths[i].channel.mode == CODEPLUG_MODE_M17) {
         m17_radio_set_can(codeplug_m17_can(&paths[i].channel));
     } else if (paths[i].channel.mode == CODEPLUG_MODE_YSF) {
-        ysf_radio_set_dgid(codeplug_ysf_dgid(&paths[i].channel));
+        ysf_radio_set_channel(codeplug_ysf_dgid(&paths[i].channel), codeplug_channel_ysf_vw(&paths[i].channel));
     } else if (paths[i].channel.mode == CODEPLUG_MODE_DSTAR) {
-        dstar_radio_set_channel(codeplug_dstar_via_repeater(&paths[i].channel));
+        dstar_radio_set_channel(codeplug_dstar_via_repeater(&paths[i].channel),
+                                codeplug_dstar_repeater(&paths[i].channel));
     }
 }
 
@@ -351,6 +405,8 @@ static void tune_path(int i, uint32_t now)
 {
     current = i;
     state_ms = now;
+    tuned_ms = now;
+    noting = false;
     path_target(i);
 }
 
@@ -364,10 +420,25 @@ static bool p25(void)
     return paths[current].channel.mode == CODEPLUG_MODE_P25;
 }
 
+static bool tetra(void)
+{
+    return paths[current].channel.mode == CODEPLUG_MODE_TETRA;
+}
+
+// Something to hear on the path: its audio, or a TETRA call (with TETRA voice off too)
+static bool heard(void)
+{
+    return radio_audio_heard() || tetra_radio_call();
+}
+
 // Something on the path that may become a call: FM a carrier, DMR its sync, P25 a trunk grant followed (gone to the
-// voice channel: the call starts with the voice there, p25_radio.c; a control channel alone is no signal)
+// voice channel: the call starts with the voice there, p25_radio.c; a control channel alone is no signal), TETRA a
+// call (heard() sees it first: a cell alone is no signal)
 static bool signal_seen(void)
 {
+    if (tetra()) {
+        return false;
+    }
     return p25() ? p25_radio_following() : (dmr() ? dmr_has_sync() : radio_has_carrier());
 }
 
@@ -379,7 +450,158 @@ static bool check_over(uint32_t elapsed)
 
 static uint32_t dwell_ms(void)
 {
+    if (tetra()) { // long enough for the cell, then longer on one found, for its call
+        tetra_result_t cell;
+
+        return SCAN_TETRA_LOCK_MS + (tetra_radio_cell(&cell) ? SCAN_TETRA_CALL_MS : 0);
+    }
     return p25() ? DW_DWELL_P25_MS : (dmr() ? DW_DWELL_DMR_MS : DW_DWELL_FM_MS);
+}
+
+static bool is_trunk(int i)
+{
+    return codeplug_channel_p25_trunk(&paths[i].channel);
+}
+
+// Its signal shown while the radio is elsewhere: on the air all the time (a control channel, a TETRA cell)
+static bool measured(int i)
+{
+    return is_trunk(i) || (paths[i].channel.mode == CODEPLUG_MODE_TETRA);
+}
+
+static bool trunk_measured(int i)
+{
+    return measured(i) && (trunk[i].freq != 0) && (trunk[i].freq == paths[i].channel.rx_freq);
+}
+
+// The CC tag on a trunking path's card: its control channel heard lately
+static bool trunk_cc(int i, uint32_t now)
+{
+    return trunk_measured(i) && (trunk[i].cc_ms != 0) && ((now - trunk[i].cc_ms) < DW_CC_SHOWN_MS);
+}
+
+static int8_t s_level(int dbm)
+{
+    s_meter_data_t meter;
+
+    s_meter_set_signal(&meter, dbm);
+    return (int8_t)(meter.s_units + (meter.over_s9 / 10));
+}
+
+// The path on the radio, a P25 trunking or TETRA one: its signal measured (after the retune settled), a trunking
+// one's control channel too; true: what its card shows of them changed (either path: a CC tag goes out by itself)
+static bool trunk_watch(uint32_t now, uint32_t elapsed)
+{
+    bool changed = false;
+
+    if (measured(current) && (elapsed >= DW_SETTLE_MS)) {
+        if (trunk[current].freq != paths[current].channel.rx_freq) {
+            trunk[current].freq = paths[current].channel.rx_freq;
+            trunk[current].cc_ms = 0;
+        }
+        if (is_trunk(current) && p25_radio_control_heard()) {
+            trunk[current].cc_ms = (now != 0) ? now : 1; // 0: not heard (not now | 1: after now)
+        }
+        trunk[current].dbm = (int16_t)frame_signal_dbm();
+    }
+    for (int i = 0; i < 2; i++) {
+        bool cc = trunk_cc(i, now);
+        int8_t s = trunk_measured(i) ? s_level(trunk[i].dbm) : -1;
+
+        if ((cc != trunk[i].cc_drawn) || (s != trunk[i].s_drawn)) {
+            trunk[i].cc_drawn = cc;
+            trunk[i].s_drawn = s;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+// Path i has a last call to show
+static bool last_call_shown(int i)
+{
+    return (last_call[i].freq != 0) && (last_call[i].freq == paths[i].channel.rx_freq) &&
+           (last_call[i].ref == path_ref(i));
+}
+
+// When path i's last call ended: "14:32:05" today, "12-25" (month, day) from midnight on (the clock's minute redraws
+// the card); "": the clock not set
+static void last_call_time(int i, char *out, size_t size)
+{
+    datetime_fields_t at;
+
+    out[0] = '\0';
+    if (last_call[i].at == 0) {
+        return;
+    }
+    datetime_to_fields(last_call[i].at, &at);
+    if ((last_call[i].at / 86400UL) == (datetime_shown() / 86400UL)) {
+        snprintf(out, size, "%02u:%02u:%02u", at.hour % 24U, at.minute % 60U, at.second % 60U);
+    } else {
+        snprintf(out, size, "%02u-%02u", at.month % 13U, at.day % 32U);
+    }
+}
+
+// Our transmission on path i answers its last call
+static void forget_call(int i)
+{
+    noting = false;
+    for (int n = 0; n < 2; n++) {
+        if ((n == i) || paths_same()) {
+            last_call[n].freq = 0;
+        }
+    }
+}
+
+static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, uint32_t *id);
+
+// The signal received, or just gone, is the path's last call. The caller is the last frame's (frame_values.h): asked
+// only once a frame was drawn since the signal came, and again at the end of the hang (an MDC1200 ID sent last)
+static void note_call(void)
+{
+    const codeplug_channel_t *ch = &paths[current].channel;
+    char who[LAST_HEARD_TEXT_SIZE];
+    uint32_t ended = 0;
+    uint32_t id;
+    bool known = ((int32_t)(ui_frame_ms() - receiving_ms) > 0) && path_caller(ch, who, sizeof(who), &id);
+
+    if (radio_monitoring_channel(ch) || (!known && call_new && codeplug_mode_is_analog(ch->mode) &&
+                                         ((signal_ms - receiving_ms) < LAST_CALL_FM_MS))) {
+        return;
+    }
+    if (datetime_is_valid()) {
+        ended = datetime_shown() - ((systime_get_ms() - signal_ms) / 1000);
+    }
+    for (int i = 0; i < 2; i++) {
+        if ((i != current) && !paths_same()) {
+            continue;
+        }
+        last_call[i].freq = ch->rx_freq;
+        last_call[i].ref = path_ref(i);
+        last_call[i].at = ended;
+        if (known) {
+            memcpy(last_call[i].who, who, sizeof(who));
+        } else if (call_new) {
+            last_call[i].who[0] = '\0';
+        }
+    }
+    call_new = false;
+}
+
+// A last call came on a card or went
+static bool last_calls_changed(void)
+{
+    bool changed = false;
+
+    for (int i = 0; i < 2; i++) {
+        bool shown = last_call_shown(i);
+
+        if (shown != last_call[i].drawn) {
+            last_call[i].drawn = shown;
+            changed = true;
+        }
+    }
+    return changed;
 }
 
 // Every DW_TICK_MS (uiDualWatch.c watch()); true: redraw
@@ -387,13 +609,22 @@ static bool watch(uint32_t now)
 {
     uint32_t elapsed = now - state_ms;
     state_t was = state;
+    bool trunk_changed = trunk_watch(now, elapsed);
 
+    // An APRS beacon asks for the selected path (#686): there and staying, as after the PTT (the hang once let go)
+    if (radio_dual_watch_holding()) {
+        if (current != selected()) {
+            tune_path(selected(), now);
+        }
+        state = STATE_HANG;
+        signal_ms = now;
+    }
     switch (state) {
         case STATE_WATCHING:
             if (elapsed < DW_SETTLE_MS) {
                 break;
             }
-            if (radio_audio_heard()) {
+            if (heard()) {
                 state = STATE_RECEIVING;
                 signal_ms = now;
             } else if (signal_seen()) {
@@ -404,7 +635,7 @@ static bool watch(uint32_t now)
             }
             break;
         case STATE_CHECKING:
-            if (radio_audio_heard()) {
+            if (heard()) {
                 state = STATE_RECEIVING;
                 signal_ms = now;
             } else if (check_over(elapsed)) {
@@ -416,7 +647,7 @@ static bool watch(uint32_t now)
             break;
         case STATE_RECEIVING:
         case STATE_HANG:
-            if (radio_audio_heard()) {
+            if (heard()) {
                 state = STATE_RECEIVING;
                 signal_ms = now;
             } else {
@@ -431,11 +662,25 @@ static bool watch(uint32_t now)
             break;
     }
     radio_set_dual_watch_held((state == STATE_RECEIVING) || (state == STATE_HANG)); // the APRS receiver there
-    if ((state != was) || ((state == STATE_RECEIVING) && ((now - redraw_ms) >= DW_REDRAW_RX_MS))) {
-        redraw_ms = now;
-        return true;
+    radio_set_dual_watch_on_selected((current == selected()) && ((now - tuned_ms) >= DW_SETTLE_MS)); // a beacon's
+    if ((state == STATE_RECEIVING) && (was != STATE_RECEIVING)) {
+        receiving_ms = now;
+        noting = true;
+        call_new = true;
     }
-    return false;
+    bool redraw =
+        (state != was) || trunk_changed || ((state == STATE_RECEIVING) && ((now - redraw_ms) >= DW_REDRAW_RX_MS));
+    if (redraw && noting) {
+        note_call();
+        noting = (state == STATE_RECEIVING) || (state == STATE_HANG);
+    }
+    if (last_calls_changed()) {
+        redraw = true;
+    }
+    if (redraw) {
+        redraw_ms = now;
+    }
+    return redraw;
 }
 
 // The channel of the screen (ui_screen_t.channel): the path watched
@@ -470,6 +715,7 @@ static void enter(void *arg)
 static void leave(void)
 {
     radio_set_dual_watch_held(false);
+    radio_set_dual_watch_on_selected(false);
     radio_set_dual_watch(false);
     radio_set_scanning(false);
 }
@@ -556,6 +802,7 @@ static void transmit(void)
     }
     state = STATE_HANG;
     signal_ms = now;
+    forget_call(p);
     transmitted = true;
     tx_screen_open(text(TEXT_DUAL_WATCH), paths[p].name, &paths[p].channel);
 }
@@ -598,12 +845,12 @@ static bool handle(const ui_event_t *ev)
         }
         return false;
     }
-    // SK2 + the right key: the dual watch off, back to the home screen on the selected path. The keymap sees the key
-    // (SK2 then was combined: not its own action on release); the rest of the key goes to the home screen, which
-    // takes no release without its press
-    if ((ev->type != UI_EVENT_ROTARY) && (ev->key == UI_KEY_RED) && (ev->modifiers & UI_MODIFIER_SK2)) {
-        (void)keymap_action(ev, vfo_screen_is_home() ? KEYMAP_SCREEN_VFO : KEYMAP_SCREEN_CHANNEL);
-        if ((ev->type == UI_EVENT_KEY_PRESS) && !lock_screen_filter(ev)) {
+    // The dual watch key (KEYMAP_DUAL_WATCH, SK2 + the right key unless set otherwise): off, back to the home screen
+    // on the selected path. The keymap sees the key (a side key then was combined: not its own action on release);
+    // the rest of the key goes to the home screen, which takes no release without its press
+    if ((ev->type != UI_EVENT_ROTARY) &&
+        (keymap_action(ev, vfo_screen_is_home() ? KEYMAP_SCREEN_VFO : KEYMAP_SCREEN_CHANNEL) == KEYMAP_DUAL_WATCH)) {
+        if (!lock_screen_filter(ev)) {
             dual_watch_set(false);
             ui_pop();
         }
@@ -653,8 +900,33 @@ static void tone_text(const codeplug_channel_t *ch, char *out, size_t size)
     }
 }
 
+// A caller not looked up in the ID list: the callsign of its private contact (*id the ID, shown too), else the ID
+static bool contact_caller(uint32_t number, char *who, size_t size, uint32_t *id)
+{
+    if (dmr_ids_contact_name(number, who, size) && (who[0] != '\0')) {
+        who[strcspn(who, " ")] = '\0';
+        *id = number;
+    } else {
+        snprintf(who, size, "%lu", (unsigned long)number);
+    }
+    return true;
+}
+
+// A talk group's name: its group call contact's, else "" (as the call panel's)
+static void group_name(uint32_t tg, char *out, size_t size)
+{
+    codeplug_contact_t contact;
+    int index = codeplug_contact_find(tg, CODEPLUG_CALL_GROUP, 0);
+
+    out[0] = '\0';
+    if ((index > 0) && codeplug_get_contact(index, &contact)) {
+        codeplug_text_name(contact.name, CODEPLUG_NAME_LENGTH, out, size);
+    }
+}
+
 // Who is calling on a path being received, for its panel: the callsign of an ID found in the ID list (*id the ID, shown
-// too), or the ID itself (*id 0); a callsign mode's callsign (M17, YSF, D-STAR); a P25 call with no identity: Unknown.
+// too), or the ID itself (*id 0); a callsign mode's callsign (M17, YSF, D-STAR); FM's MDC1200 unit ID; a P25 call with
+// no identity: Unknown.
 // false: not known yet (DMR before its LC, P25 before its LDU1, a late entry ...)
 static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, uint32_t *id)
 {
@@ -664,6 +936,8 @@ static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, ui
     m17_call_t m17;
     ysf_call_t ysf;
     dstar_call_t dstar;
+    mdc_rx_call_t mdc;
+    mdc_rx_dtmf_t dtmf;
     uint32_t number;
 
     *id = 0;
@@ -682,18 +956,17 @@ static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, ui
                 snprintf(who, size, "%s", text(TEXT_UNKNOWN)); // as the call panel (#324)
                 return true;
             }
-            if (!dmr_ids_lookup_for(CODEPLUG_MODE_P25)) { // its ID only (#126)
-                snprintf(who, size, "%lu", (unsigned long)p25.src);
-                return true;
-            }
             number = p25.src;
+            if (!dmr_ids_lookup_for(CODEPLUG_MODE_P25)) { // not in the ID list (#126): a contact, else the ID
+                return contact_caller(number, who, size, id);
+            }
             break;
-        case CODEPLUG_MODE_NXDN: // its own IDs: not looked up in the DMR ID list
+        case CODEPLUG_MODE_NXDN: // its own IDs: the database's NXDN IDs (#401)
             if (!frame_nxdn_call(&nxdn) || (nxdn.src == 0)) {
                 return false;
             }
-            snprintf(who, size, "%u", (unsigned)nxdn.src);
-            return true;
+            number = nxdn.src;
+            break;
         case CODEPLUG_MODE_M17:
             if (!frame_m17_call(&m17) || (m17.src[0] == '\0')) {
                 return false;
@@ -712,10 +985,21 @@ static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, ui
             }
             snprintf(who, size, "%s", dstar.my1);
             return true;
+        case CODEPLUG_MODE_FM: // an MDC1200 caller: its contact's name, else the 4 hex digits (as the call panel, #472);
+                               // else DTMF received: its symbols
+            if (frame_mdc_call(&mdc)) {
+                mdc_rx_caller_text(mdc.unit_id, who, (int)size);
+                return true;
+            }
+            if (frame_dtmf(&dtmf)) {
+                snprintf(who, size, "DTMF %s", dtmf.symbols);
+                return true;
+            }
+            return false;
         default:
             return false;
     }
-    dmr_ids_caller_text(number, who, size); // "callsign name": the callsign only
+    dmr_ids_caller_text(dmr_ids_key(ch->mode, number), who, size); // "callsign name": the callsign only
     who[strcspn(who, " ")] = '\0';
     if (who[0] != '\0') {
         *id = number;
@@ -723,6 +1007,37 @@ static bool path_caller(const codeplug_channel_t *ch, char *who, size_t size, ui
         snprintf(who, size, "%lu", (unsigned long)number);
     }
     return true;
+}
+
+// A P25 path's detail line: on a trunking path HOLD (a talk group held) or CC (its control channel heard), then the
+// talk group: of the call heard (its contact's name, else its number), else the one transmitted to; receive only
+// on its TG list alone: TG None and the list's name (#459)
+static void p25_detail(int i, bool receiving, char *out, size_t size)
+{
+    const char *tag = "";
+    char group[LAST_HEARD_TEXT_SIZE];
+    uint32_t tg = paths[i].talk_group & 0xFFFF;
+    p25_call_t call;
+
+    if (is_trunk(i)) {
+        tag = (p25_radio_held_group() != 0) ? "HOLD  " : (trunk_cc(i, systime_get_ms()) ? "CC  " : "");
+    }
+    if (receiving && frame_p25_call(&call)) {
+        if (call.lco == P25_LCO_UNIT) {
+            snprintf(out, size, "%s%s %lu", tag, text(TEXT_PC), (unsigned long)(call.dst & 0xFFFFFF));
+            return;
+        }
+        tg = call.tgid;
+    } else if (paths[i].list_only) { // receive only, its TG list followed with no TG of its own: TG None, the list
+        snprintf(out, size, "%s%s %s  %s", tag, text(TEXT_TG), text(TEXT_NONE), paths[i].list);
+        return;
+    }
+    group_name(tg, group, sizeof(group));
+    if (group[0] != '\0') {
+        snprintf(out, size, "%s%s", tag, group);
+    } else {
+        snprintf(out, size, "%s%s %lu", tag, text(TEXT_TG), (unsigned long)tg);
+    }
 }
 
 static void draw_panel(int i, int tx)
@@ -738,7 +1053,7 @@ static void draw_panel(int i, int tx)
     int32_t right = IN_RIGHT;
     int power = (ch->libre_dmr_power != 0) ? (ch->libre_dmr_power - 1) : settings.tx_power_level;
     char buffer[48];
-    char detail[32];
+    char detail[48]; // "HOLD  TG None  " and a TG list's name (p25_detail())
     static const font_t *const name_fonts[] = {&font_roboto32_bold, &font_roboto24_bold};
     layout_row_t rows[ROWS];
 
@@ -853,9 +1168,11 @@ static void draw_panel(int i, int tx)
         lx += 12;
     }
 
-    // The detail line: the timeslot and TG or the tones, and on the right the squelch of the analog modes (#175): its
-    // icon and the value
+    // The detail line: the timeslot and TG or the tones (after a call: who it was and when, #734), and on the right the
+    // squelch of the analog modes (#175): its icon and the value
     int32_t detail_end = IN_RIGHT;
+    theme_colour_t detail_colour = THEME_COLOUR_TEXT_LABEL;
+    bool last = !receiving && last_call_shown(i);
 
     if (layout_row_drawn(&rows[ROW_DETAIL], 0)) {
         if (codeplug_mode_is_analog(ch->mode)) {
@@ -877,25 +1194,45 @@ static void draw_panel(int i, int tx)
             icons_draw(detail_end, baseline - 15, (monitor ? ICONS_SOUND : ICONS_SQUELCH), colour); // bars end on row 14
             detail_end -= 8;
         }
-        if (ch->mode == CODEPLUG_MODE_DMR) {
+        if (last) {
+            // the time after the caller, whole: a long name is cut short before it
+            char ended[LAST_CALL_TIME_SIZE];
+            const char *caller_name = (last_call[i].who[0] != '\0') ? last_call[i].who : text(TEXT_APRS_HEARD);
+            int32_t time_x = x + font_text_width(&font_roboto17, caller_name) + 10;
+
+            last_call_time(i, ended, sizeof(ended));
+            int32_t time_max = detail_end - font_text_width(&font_roboto17, ended);
+
+            time_x = (time_x < time_max) ? time_x : time_max;
+            detail_colour = other_receiving ? THEME_COLOUR_TEXT_DIM : THEME_COLOUR_RX;
+            draw_text(time_x, rows[ROW_DETAIL].y, ended, &font_roboto17, FONT_ALIGN_LEFT, detail_colour);
+            detail_end = time_x - 6;
+            snprintf(detail, sizeof(detail), "%s", caller_name);
+        } else if ((ch->mode == CODEPLUG_MODE_DMR) && p->list_only) { // receive only on its TG list: the list's name
+            snprintf(detail, sizeof(detail), "TS%d  CC%u  %s", ((ch->flag2 & 0x40) ? 2 : 1),
+                     (unsigned)codeplug_colour_code(ch), p->list);
+        } else if (ch->mode == CODEPLUG_MODE_DMR) {
             // the timeslot, the colour code, the TG (no squelch on DMR: the line's room is theirs)
             snprintf(detail, sizeof(detail), "TS%d  CC%u  %s %lu", ((ch->flag2 & 0x40) ? 2 : 1),
                      (unsigned)codeplug_colour_code(ch),
                      ((p->talk_group >> 24) == TX_TARGET_PC_FLAG) ? "PC" : "TG", // a private call (## on DMR, #344)
                      (unsigned long)((p->talk_group & CODEPLUG_CONTACT_ID_MAX) ? (p->talk_group & CODEPLUG_CONTACT_ID_MAX)
                                                                                 : DMR_DEFAULT_TG));
+        } else if (ch->mode == CODEPLUG_MODE_P25) {
+            p25_detail(i, receiving, detail, sizeof(detail));
         } else {
             tone_text(ch, detail, sizeof(detail));
         }
         if (detail[0] != '\0') { // cut short before the squelch (only the longest tones: two DCS codes)
-            draw_text_fitted(x, rows[ROW_DETAIL].y, detail, &font_roboto17, detail_end - x, THEME_COLOUR_TEXT_LABEL);
+            draw_text_fitted(x, rows[ROW_DETAIL].y, detail, &font_roboto17, detail_end - x, detail_colour);
         }
     }
 
-    // The S meter's bar: the signal while receiving; else unlit (its place kept: nothing moves)
+    // The S meter's bar: the signal while receiving; a trunking path's control channel (#459) or a TETRA cell (#721)
+    // as last measured; else unlit (its place kept: nothing moves)
     s_meter_data_t meter = {.active = true, .open = receiving && frame_receiving()};
 
-    s_meter_set_signal(&meter, receiving ? frame_signal_dbm() : -200);
+    s_meter_set_signal(&meter, receiving ? frame_signal_dbm() : (trunk_measured(i) ? trunk[i].dbm : -200));
     s_meter_draw_bar(x, top + METER_Y, IN_RIGHT - x, METER_H, &meter);
 }
 
@@ -911,8 +1248,11 @@ static void draw(void)
     if (typing) {
         bars_draw_keys(text(TEXT_UI_OK), text(TEXT_UI_DELETE)); // as on the home screens
     } else {
-        // The right key: where it goes (the selected path to the VFO or back to its channel); SK2 held: Close
-        const char *right = sk2_held ? text(TEXT_UI_CLOSE) : (vfo_screen_is_home() ? text(TEXT_APRS_CHANNEL) : "VFO");
+        // The right key: where it goes (the selected path to the VFO or back to its channel); SK2 held, when SK2 +
+        // the right key is the dual watch key: Close
+        keymap_binding_t close = keymap_binding(KEYMAP_DUAL_WATCH);
+        bool closes = sk2_held && (close.key == UI_KEY_RED) && (close.modifiers == UI_MODIFIER_SK2) && !close.long_press;
+        const char *right = closes ? text(TEXT_UI_CLOSE) : (vfo_screen_is_home() ? text(TEXT_APRS_CHANNEL) : "VFO");
 
         bars_draw_keys(text(TEXT_MENU), right);
     }
@@ -937,6 +1277,11 @@ void dual_watch_info(dual_watch_info_t *info)
     info->current = current;
     info->tx = selected();
     info->state = STATES[state];
+    for (int i = 0; i < 2; i++) {
+        info->last_shown[i] = last_call_shown(i);
+        last_call_time(i, info->last_time[i], sizeof(info->last_time[i]));
+        info->last_who[i] = last_call[i].who;
+    }
 }
 
 void dual_watch_paths_changed(void)

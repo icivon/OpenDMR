@@ -106,18 +106,80 @@ void extra_options_set_scan_threshold(int dbm)
     }
 }
 
+uint8_t extra_options_qr_map(void)
+{
+    uint32_t map = (block.bits & EXTRA_OPTIONS_QR_MAP_MASK) >> EXTRA_OPTIONS_QR_MAP_SHIFT;
+
+    return (map < QR_MAPS) ? (uint8_t)map : QR_MAP_GEO;
+}
+
+void extra_options_set_qr_map(uint8_t map)
+{
+    uint32_t bits = (block.bits & ~EXTRA_OPTIONS_QR_MAP_MASK) |
+                    ((uint32_t)((map < QR_MAPS) ? map : QR_MAP_GEO) << EXTRA_OPTIONS_QR_MAP_SHIFT);
+
+    if (bits != block.bits) {
+        block.bits = bits;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
+// The two of the byte sat_elevation: degrees + 1 (0: the default) and NO_ANSWER; a value above 90 degrees under it (0xFF:
+// a block before them) is neither
+#define NO_ANSWER 0x80
+
+static uint8_t elevation_stored(void)
+{
+    uint8_t stored = block.sat_elevation & (uint8_t)~NO_ANSWER;
+
+    return (stored > EXTRA_OPTIONS_SAT_ELEVATION_MAX + 1) ? 0 : stored;
+}
+
+static void set_elevation_and_answer(uint8_t stored, bool answer)
+{
+    uint8_t value = (uint8_t)(stored | (answer ? 0 : NO_ANSWER));
+
+    if (value != block.sat_elevation) {
+        block.sat_elevation = value;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
+}
+
 uint8_t extra_options_sat_elevation(void)
 {
-    uint8_t stored = block.sat_elevation; // degrees + 1
+    uint8_t stored = elevation_stored();
 
-    return ((stored == 0) || (stored > EXTRA_OPTIONS_SAT_ELEVATION_MAX + 1)) ? SAT_ELEVATION_DEFAULT
-                                                                             : (uint8_t)(stored - 1);
+    return (stored == 0) ? SAT_ELEVATION_DEFAULT : (uint8_t)(stored - 1);
 }
 
 void extra_options_set_sat_elevation(uint8_t degrees)
 {
-    if ((degrees <= EXTRA_OPTIONS_SAT_ELEVATION_MAX) && ((degrees + 1) != block.sat_elevation)) {
-        block.sat_elevation = (uint8_t)(degrees + 1);
+    if (degrees <= EXTRA_OPTIONS_SAT_ELEVATION_MAX) {
+        set_elevation_and_answer((uint8_t)(degrees + 1), extra_options_dmr_auto_answer());
+    }
+}
+
+bool extra_options_dmr_auto_answer(void)
+{
+    return !(block.sat_elevation & NO_ANSWER) ||
+           ((block.sat_elevation & (uint8_t)~NO_ANSWER) > EXTRA_OPTIONS_SAT_ELEVATION_MAX + 1);
+}
+
+void extra_options_set_dmr_auto_answer(bool on)
+{
+    set_elevation_and_answer(elevation_stored(), on);
+}
+
+// The two of the byte p25_hang
+#define P25_HANG_MASK 0x0F
+#define DTMF_RX_ON    0x80
+
+static void set_hang_and_dtmf(uint8_t hang, bool dtmf_rx)
+{
+    uint8_t value = (uint8_t)(hang | (dtmf_rx ? DTMF_RX_ON : 0));
+
+    if (value != block.p25_hang) {
+        block.p25_hang = value;
         (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
     }
 }
@@ -126,22 +188,52 @@ static const uint16_t P25_HANG_MS[EXTRA_OPTIONS_P25_HANGS] = {400, 1000, 2000, 3
 
 uint8_t extra_options_p25_hang(void)
 {
-    uint8_t stored = block.p25_hang; // step + 1
+    uint8_t stored = block.p25_hang & P25_HANG_MASK; // step + 1
 
     return ((stored == 0) || (stored > EXTRA_OPTIONS_P25_HANGS)) ? 0 : (uint8_t)(stored - 1);
 }
 
 void extra_options_set_p25_hang(uint8_t step)
 {
-    if ((step < EXTRA_OPTIONS_P25_HANGS) && ((step + 1) != block.p25_hang)) {
-        block.p25_hang = (uint8_t)(step + 1);
-        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    if (step < EXTRA_OPTIONS_P25_HANGS) {
+        set_hang_and_dtmf((uint8_t)(step + 1), extra_options_dtmf_rx());
     }
+}
+
+bool extra_options_dtmf_rx(void)
+{
+    return (block.p25_hang & ~P25_HANG_MASK) == DTMF_RX_ON;
+}
+
+void extra_options_set_dtmf_rx(bool on)
+{
+    set_hang_and_dtmf(block.p25_hang & P25_HANG_MASK, on);
 }
 
 uint32_t extra_options_p25_hang_ms(void)
 {
     return P25_HANG_MS[extra_options_p25_hang()];
+}
+
+uint8_t extra_options_font_size(void)
+{
+    uint8_t size = (uint8_t)((block.bits & EXTRA_OPTION_FONT_SIZE_MASK) >> EXTRA_OPTION_FONT_SIZE_SHIFT);
+
+    return (size > EXTRA_OPTION_FONT_SIZE_LARGE) ? EXTRA_OPTION_FONT_SIZE_NORMAL : size;
+}
+
+void extra_options_set_font_size(uint8_t size)
+{
+    uint32_t bits;
+
+    if (size > EXTRA_OPTION_FONT_SIZE_LARGE) {
+        size = EXTRA_OPTION_FONT_SIZE_LARGE;
+    }
+    bits = (block.bits & ~EXTRA_OPTION_FONT_SIZE_MASK) | ((uint32_t)size << EXTRA_OPTION_FONT_SIZE_SHIFT);
+    if (bits != block.bits) {
+        block.bits = bits;
+        (void)flash_write(ADDRESS, (const uint8_t *)&block, sizeof(block));
+    }
 }
 
 void extra_options_get_block(extra_options_block_t *copy)

@@ -39,12 +39,11 @@ extern const int16_t SOUND_KEY_LONG[];
 extern const int16_t SOUND_KEY_FIRST_ITEM[];
 extern const int16_t SOUND_ACK[];
 extern const int16_t SOUND_SMS[]; // a text message came
+extern const int16_t SOUND_CALL_ALERT[]; // a DMR call alert: rings twice
 extern const int16_t SOUND_NACK[];
 extern const int16_t SOUND_ERROR[];
 extern const int16_t SOUND_TX_TIMEOUT[];
-extern const int16_t SOUND_TOT_WARN[];
 extern const int16_t SOUND_LOW_BATTERY[];
-extern const int16_t SOUND_APO_TRIGGERED[];
 extern const int16_t SOUND_RX_BEGIN[];
 extern const int16_t SOUND_RX_END[];
 extern const int16_t SOUND_RX_TALKER_BEGIN[]; // DMR: a caller identified
@@ -107,6 +106,21 @@ const int16_t *sound_tx_tone(uint8_t pattern); // NULL: off
 void sound_tx_tones_changed(void);             // sound_tx_tones changed: sound_tx_tones_save() writes them
 void sound_tx_tones_save(void);                // when changed
 
+// The user's tones (#364): melodies the CPS writes (custom data block CUSTOM_DATA_TYPE_USER_TONES, version 1: 4 bytes,
+// then SOUND_USER_TONES slots of SOUND_USER_TONE_NOTES (Hz, ms) pairs, little endian 16 bits, ended by a 0 ms note or
+// the slot's end; an empty slot: the built-in tone). Read once at the start.
+enum {
+    SOUND_USER_TONE_BOOT,        // instead of the boot melody
+    SOUND_USER_TONE_TALK_PERMIT, // at PTT in a digital mode, before transmitting (none built in: no beep without it)
+    SOUND_USER_TONE_LOW_BATTERY, // instead of SOUND_LOW_BATTERY
+    SOUND_USER_TONE_RESERVED,
+    SOUND_USER_TONES
+};
+#define SOUND_USER_TONE_NOTES 16
+const int16_t *sound_user_tone(int slot); // NULL: the slot is empty
+// The beep before a transmission: the user's talk permit tone (a digital mode), else the DMR start beep (dmr_beep: DMR
+// with its start beep option); NULL: none, or the prompts silent
+const int16_t *sound_tx_start(bool dmr_beep, bool digital);
 void sound_start(void);
 void sound_play(const int16_t *melody); // replaces what plays; NULL stops; none silent, no key beeps in no key beep
 void sound_play_volume(const int16_t *melody, uint8_t volume_divider); // at that volume

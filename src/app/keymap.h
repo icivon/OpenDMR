@@ -47,7 +47,7 @@ typedef enum {
     KEYMAP_REVERSE_REPEATER,   // # held: RX and TX frequencies swapped (channel)
     KEYMAP_TS_OR_BANDWIDTH,    // *: DMR timeslot, FM 12.5 / 25 kHz
     KEYMAP_TS_CLEAR,           // * held: the timeslot of the contact or channel again
-    KEYMAP_MODE,               // SK1 + *: FM / DMR (SK2 + * can't be read on the DM-32)
+    KEYMAP_MODE,               // SK1 + *: the next mode, FM .. D-STAR (SK2 + * can't be read)
     KEYMAP_TG_OR_SQUELCH_UP,   // RIGHT: DMR next TG of the RX group, FM squelch up
     KEYMAP_TG_OR_SQUELCH_DOWN, // LEFT
     KEYMAP_POWER_UP,           // SK2 + RIGHT
@@ -68,6 +68,10 @@ typedef enum {
     KEYMAP_MONITOR,            // none by default: the squelch held open on an analog channel, on / off (#313)
     KEYMAP_MONITOR_HOLD,       // none by default: the same while held (keymap_held()); not a side key alone
     KEYMAP_P25_HOLD,           // none by default: P25 trunking, the talk group followed held / released (#402)
+    KEYMAP_DUAL_WATCH,         // SK2 + the right key: the dual watch on (home screens), off (the dual watch, #603)
+    KEYMAP_TG_LIST,            // none by default: a TG list picked, the channel's for now, the VFO's kept (#460)
+    KEYMAP_IDENTIFY,           // none by default: the VFO's digital mode identified (ident_screen.c, #573)
+    KEYMAP_BACKLIGHT,          // SK1 + Right: backlight on / off in Manual mode, from any screen
     KEYMAP_ACTIONS
 } keymap_action_t;
 
@@ -76,6 +80,7 @@ typedef enum {
 #define KEYMAP_SCREEN_CHANNEL 0x01
 #define KEYMAP_SCREEN_VFO     0x02
 #define KEYMAP_SCREEN_LOCKED  0x04 // the keypad locked (lock_screen.c)
+#define KEYMAP_SCREEN_ALL     (KEYMAP_SCREEN_CHANNEL | KEYMAP_SCREEN_VFO | KEYMAP_SCREEN_LOCKED)
 
 typedef struct {
     uint8_t key;       // UI_KEY_x; UI_KEY_COUNT: none
@@ -91,6 +96,11 @@ void keymap_load(void); // the stored bindings, else the defaults
 // or SK2 alone on its release, when no other key was pressed with it (held long, nothing: a side key alone has no
 // long press). A long press acts at its time, still held. The screens give it all their key events.
 keymap_action_t keymap_action(const ui_event_t *ev, uint8_t screen);
+// The event belongs to the action's keys (press through release), even when keymap_action() returns KEYMAP_NONE:
+// the backlight hook (main.c) keeps its keys from the screen while held too. Never a side key: the screens follow them
+bool keymap_action_owns(keymap_action_t action, const ui_event_t *ev);
+// SK1 or SK2 released with no other key pressed while it was held (keymap_action() got the event first)
+bool keymap_side_alone(const ui_event_t *ev);
 // KEYMAP_MONITOR_HOLD comes twice: when its keys act (true here: held), and when its key is released (false). A side
 // key alone acts only on its release: never held
 bool keymap_held(void);

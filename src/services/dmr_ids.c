@@ -436,10 +436,29 @@ static uint32_t person(uint32_t id)
     return ((id >= 100000000) && (id < 1000000000)) ? (id / 100) : id;
 }
 
-bool dmr_ids_info(uint32_t id, dmr_ids_info_t *info)
+uint32_t dmr_ids_key(uint8_t mode, uint32_t id)
 {
+    return (mode == CODEPLUG_MODE_NXDN) ? (id | DMR_IDS_NXDN) : id;
+}
+
+// The ID a key looks up, 0 when none of its kind can be in the database: an NXDN key's among the NXDN IDs, any other
+// from DMR_IDS_FIRST (the NXDN IDs below it are not its)
+static uint32_t key_id(uint32_t key)
+{
+    uint32_t id = key & ~DMR_IDS_NXDN;
+
+    if (key & DMR_IDS_NXDN) {
+        return (id <= DMR_IDS_NXDN_LAST) ? id : 0;
+    }
+    return (person(id) >= DMR_IDS_FIRST) ? id : 0;
+}
+
+bool dmr_ids_info(uint32_t key, dmr_ids_info_t *info)
+{
+    uint32_t id = key_id(key);
+
     memset(info, 0, sizeof(*info));
-    if (!ours_valid) {
+    if (!ours_valid || (id == 0)) {
         return false;
     }
     if (ours_info(id, info) || ((person(id) != id) && ours_info(person(id), info))) {
@@ -449,12 +468,16 @@ bool dmr_ids_info(uint32_t id, dmr_ids_info_t *info)
     return false;
 }
 
-bool dmr_ids_country(uint32_t id, char *country, size_t size)
+bool dmr_ids_country(uint32_t key, char *country, size_t size)
 {
+    uint32_t id = key_id(key);
     uint32_t prefix = person(id) / 10000;
     uint8_t number;
 
     country[0] = '\0';
+    if ((id == 0) || (key & DMR_IDS_NXDN)) { // an NXDN ID's digits say nothing of its country
+        return false;
+    }
     if (ours_valid) {
         number = ours_country(person(id));
         return (number != 0xFF) && list_entry(ours.country_names, number, country, size);
@@ -607,8 +630,9 @@ static bool read_text(uint32_t position, char *text, size_t size)
     return true;
 }
 
-bool dmr_ids_lookup(uint32_t id, char *text, size_t size)
+bool dmr_ids_lookup(uint32_t key, char *text, size_t size)
 {
+    uint32_t id = key_id(key);
     uint32_t target = (db.id_length == 4) ? to_bcd(id) : id;
     uint32_t start = 0;
     uint32_t end;
@@ -617,11 +641,14 @@ bool dmr_ids_lookup(uint32_t id, char *text, size_t size)
     if (ours_valid) { // ours instead of the OpenGD77 one: "callsign name" as it has
         dmr_ids_info_t info;
 
-        if (!dmr_ids_info(id, &info)) {
+        if (!dmr_ids_info(key, &info)) {
             return false;
         }
         snprintf(text, size, "%s%s%s", info.callsign, (info.name[0] ? " " : ""), info.name);
         return true;
+    }
+    if ((id == 0) || (key & DMR_IDS_NXDN)) { // the OpenGD77 one has DMR IDs only
+        return false;
     }
     if ((db.entries == 0) || (target < db.slices[0]) || (target > db.slices[ID_SLICES - 1])) {
         return false;
@@ -657,11 +684,11 @@ bool dmr_ids_lookup(uint32_t id, char *text, size_t size)
 }
 
 // contactIDLookup() of a private call: the contact's name
-static bool contact_name(uint32_t id, char *text, size_t size)
+bool dmr_ids_contact_name(uint32_t key, char *text, size_t size)
 {
     codeplug_contact_t contact;
     char name[CODEPLUG_NAME_LENGTH + 1];
-    int index = codeplug_contact_find(id, CODEPLUG_CALL_PRIVATE, 0);
+    int index = codeplug_contact_find(key & ~DMR_IDS_NXDN, CODEPLUG_CALL_PRIVATE, 0);
 
     if ((index == 0) || !codeplug_get_contact(index, &contact)) {
         return false;
@@ -671,18 +698,18 @@ static bool contact_name(uint32_t id, char *text, size_t size)
     return true;
 }
 
-void dmr_ids_caller_text(uint32_t id, char *text, size_t size)
+void dmr_ids_caller_text(uint32_t key, char *text, size_t size)
 {
     bool database_first = (settings.contact_display_priority == PRIO_DB_CC_TA) ||
                           (settings.contact_display_priority == PRIO_TA_DB_CC);
 
     text[0] = '\0';
     if (database_first) {
-        if (!dmr_ids_lookup(id, text, size)) {
-            (void)contact_name(id, text, size);
+        if (!dmr_ids_lookup(key, text, size)) {
+            (void)dmr_ids_contact_name(key, text, size);
         }
-    } else if (!contact_name(id, text, size)) {
-        (void)dmr_ids_lookup(id, text, size);
+    } else if (!dmr_ids_contact_name(key, text, size)) {
+        (void)dmr_ids_lookup(key, text, size);
     }
 }
 
@@ -696,6 +723,7 @@ bool dmr_ids_lookup_for(uint8_t mode)
 {
     switch (mode) {
         case CODEPLUG_MODE_DMR:
+        case CODEPLUG_MODE_NXDN:
             return true;
         case CODEPLUG_MODE_P25:
             return !extra_option(EXTRA_OPTION_NO_P25_ID_LOOKUP);

@@ -55,6 +55,11 @@ static struct {
     keymap_action_t lost;
 } state;
 
+bool key_settings_capturing(void)
+{
+    return (ui_top_screen() == &key_settings_screen) && state.capturing;
+}
+
 // Switched off on this page with a change made (#194): saved, as leaving the page does
 static void power_off_save(void)
 {
@@ -91,9 +96,14 @@ static void take(int32_t selected, bool long_press)
 {
     keymap_binding_t binding = {.key = state.key, .modifiers = state.modifiers, .long_press = long_press};
     bool movement = (state.key == UI_KEY_UP) || (state.key == UI_KEY_DOWN) || (ui_key_digit(state.key) >= 0);
+    // a side key alone acts only when released: never held (#318)
+    bool held_alone = (selected == KEYMAP_MONITOR_HOLD) && is_side(state.key);
+    // the backlight's keys work on every screen: a key alone would be lost to all of them (the lists, the text entry)
+    bool lost_to_all = (selected == KEYMAP_BACKLIGHT) && !is_side(state.key) && (state.modifiers == 0);
 
     state.capturing = false;
-    if ((state.key == UI_KEY_GREEN) || (state.key == UI_KEY_PTT) || (movement && (state.modifiers == 0))) {
+    if ((state.key == UI_KEY_GREEN) || (state.key == UI_KEY_PTT) || (movement && (state.modifiers == 0)) || held_alone ||
+        lost_to_all) {
         ui_key_beep(SOUND_ERROR);
         return;
     }
@@ -192,8 +202,10 @@ static void draw(void)
     snprintf(position, sizeof(position), "%d/%d", (int)selected, ROWS - 1);
     bars_draw_title(text(TEXT_KEY_SETTINGS), position);
 
-    for (int row = 0; row < LIST_VIEW_ROWS; row++) {
-        int at = list_row_index(row, selected - 1, ROWS - 1);
+    int32_t rows = list_view_rows_shown();
+
+    for (int row = 0; row < rows; row++) {
+        int at = list_row_index_n(row, selected - 1, ROWS - 1, rows);
         char value[32];
 
         if (at < 0) {

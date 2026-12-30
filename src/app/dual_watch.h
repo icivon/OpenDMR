@@ -41,6 +41,8 @@ void dual_watch_set(bool on);
 bool dual_watch_show(void); // from the enter of the channel / VFO screen: pushed when on; true: pushed
 void dual_watch_scan_ended(void); // scan_stop(): the dual watch paused by the scan is back
 
+#define LAST_CALL_TIME_SIZE 12 // a last call's time or date as text
+
 // What it does, for the cable command line ("state dual"): the paths (channel number, -1 VFO A, -2 VFO B), the
 // selected one (0 / 1), the one on the radio now, the PTT's, its state (watching, checking, receiving, hang)
 typedef struct {
@@ -50,6 +52,9 @@ typedef struct {
     int current;
     int tx; // the path the PTT would transmit on now
     const char *state;
+    bool last_shown[2];                     // each path's last call is on its card
+    char last_time[2][LAST_CALL_TIME_SIZE]; // when it was: "14:32:05", before today "12-25"; "": the clock not set
+    const char *last_who[2];                // its caller, "": not known
 } dual_watch_info_t;
 void dual_watch_info(dual_watch_info_t *info);
 // A VFO or channel changed from outside the screens (the command line's "set vfo="): the paths loaded again

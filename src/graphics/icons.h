@@ -61,7 +61,8 @@ typedef enum {
     ICONS_LOCK,          // padlock
     ICONS_MAIL,          // envelope
     ICONS_SQUELCH,       // signal bars under a threshold line (14 wide)
-    ICONS_APRS,          // map pin, filled: an APRS station (ICONS_LOCATION: an outline, our position / the GPS)
+    ICONS_APRS,          // map pin, filled: an APRS station, the GPS with a fix (ICONS_LOCATION: an outline)
+    ICONS_IMAGE,         // a picture: a frame, the sun, a hill (SSTV)
 #if defined(BOARD_DM36)
     ICONS_BLUETOOTH,     // Bluetooth rune (DM-36 only menu)
 #endif

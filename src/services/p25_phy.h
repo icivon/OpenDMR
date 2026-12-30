@@ -61,13 +61,6 @@ int p25_phy_capture(int p25_sync, int blocks);
 void p25_phy_stop(void);
 bool p25_phy_active(void);
 
-// Receive into a function (the P25 receiver, p25_radio.c): the P25 frame sync, every 30 ms block from the interrupt
-// (RX_TYPE_INFO, the 36 bytes of the receive RAM in Figure 70's order). Stopped by p25_phy_rx_stop().
-typedef void (*p25_phy_block_cb)(uint32_t type, const volatile uint8_t *data);
-void p25_phy_rx_start(p25_phy_block_cb cb);
-void p25_phy_rx_stop(void);
-// back to waiting for a sync (the modem's receive timing reset)
-void p25_phy_rx_rearm(void);
 // WORK_MODE for the modem's playback meanwhile (dmr_sound.c), tunable over the cable
 extern uint32_t p25_phy_work_mode;
 
@@ -101,6 +94,19 @@ extern volatile uint32_t p25_phy_tx_underrun; // blocks sent as zeros, the strea
 // waits for the RF): the RF on the channel's Tx frequency (low_power: 50 mW, else the channel's power), the first
 // blocks from the FIFO into the send RAM, the modem sending; -1 if the physical layer is busy. p25_phy_tx_end(): the
 // modem as it was, back to receive.
+// p25_phy_tx_shape(): symbols shaped by the software instead of the modem's 4FSK for the next transmission, after
+// p25_phy_tx_reset(), before the begin; deviation: level 1 in the FM path's units (0.70 Hz each with the
+// 4FSK level as calibrated, MODEM_MOD_SCALE_ONE, which scales this path too), 0: the modem's 4FSK
+typedef struct {
+    const int16_t *pulse; // one symbol's share in the frequency, Q12, span x sps samples at 38.4 kHz
+    uint8_t sps;          // samples a symbol: 256 a multiple of it
+    uint8_t span;         // symbols the pulse lasts, at most 10
+    int8_t level[4];      // of the dibits 0 .. 3
+} p25_phy_shape_t;
+void p25_phy_tx_shape(const p25_phy_shape_t *shape, uint32_t deviation);
+bool p25_phy_tx_sent(void); // nothing whole left in the FIFO
+void p25_phy_tx_tick(void); // the FreeRTOS tick hook (systime.c)
+extern volatile uint32_t p25_phy_tx_late;
 void p25_phy_tx_reset(void); // the FIFO emptied, the counters zeroed
 void p25_phy_tx_put(const uint8_t *dibits, int n);
 uint32_t p25_phy_tx_level(void); // dibits in the FIFO
@@ -134,20 +140,30 @@ typedef struct {
 extern p25_phy_txlog_t p25_phy_txlog[P25_PHY_TXLOG];
 extern volatile uint32_t p25_phy_txlog_n;
 
-// The software receivers (afrx.c): the modem in FM recording its AF input (8 kHz) all the time, the DMR handlers
-// standing aside; afrec_read(): the samples recorded since (0: none yet; 256 a half, or 128 its quarters: the first
-// read while the modem writes the second), *half_end: they end a half. bw: the recording's FM_BANDWIDTH; parts: the
-// half being written read as it comes instead (at least 8 samples, those written 2 ms before; the caller polling every
-// 1 ms: each sample out about 3 ms after it was recorded, not up to 32)
-#define AFREC_BW_NXDN 0x1F // the de-emphasis on (undone in software), no band-pass
-#define AFREC_BW_FLAT 0x0F // neither (M17, DMR)
-bool afrec_start(uint32_t bw, bool parts);
+// The software receivers (afrx.c): the modem in FM recording its AF input at 38.4 kHz all the time, the DMR handlers
+// standing aside, the 1 ms tick (afrec_tick()) taking the samples into the receiver's ring (afrec_ring(): n a power of
+// 2, nothing kept before it is given) at the rate asked; afrec_read(): the samples since (0: none yet), *half_end once
+// for each of the modem's halves (256 samples at 38.4 kHz, 6.67 ms). bw: the recording's FM_BANDWIDTH
+#define AFREC_BW_FLAT 0x0F // no band-pass, no de-emphasis
+enum {
+    AFREC_19K2, // the high bytes, pairs averaged (8 bit, x 128): the digital receivers
+    AFREC_8K,   // the samples whole, resampled to 8 kHz (low-pass to 3.3 kHz): audio (SSB, APRS)
+    AFREC_38K4, // the samples whole (TETRA)
+};
+bool afrec_start(uint32_t bw, uint8_t rate);
+void afrec_ring(int16_t *ring, uint32_t n);
 void afrec_stop(void);
 int afrec_read(int16_t out[256], bool *half_end);
-bool afrec_half_switched(void); // the modem has finished a half afrec_read() hasn't seen yet
-extern volatile uint32_t afrec_early;
-extern volatile uint32_t afrec_half_us; // the time the last half was seen finished (systime_get_us())
+void afrec_tick(void); // the FreeRTOS tick hook (systime.c)
+// The samples' clock: the next half's end as the tick expects it (late by up to 1 ms); afrec_edge() waits for it
+// (spinning, at most 1.5 ms): its time and the input samples (38.4 kHz) taken up to it; false: not timed (the tick
+// behind, or none came). afrec_in_q4(): an output sample's end (Q4, since the ring was given; before it negative) in input samples (Q4)
+uint32_t afrec_edge_due_us(void);
+bool afrec_edge(uint32_t *us, uint64_t *in_end);
+int64_t afrec_in_q4(int64_t out_q4);
 extern volatile uint32_t afrec_rewrites;
+// halves, samples lost (the ring full), halves lost (the tick late), the tick's max us, its us in all, samples taken
+extern volatile uint32_t afrec_stats[6];
 
 // NXDN experiments: the FM receive recording (the AF input at 8 kHz) into p25_phy_buf (p25_phy.c)
 int nxdn_af_capture(int halves, uint32_t fm_bandwidth, int work_mode);

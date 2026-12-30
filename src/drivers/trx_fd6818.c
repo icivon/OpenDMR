@@ -38,6 +38,7 @@
 #define REG_37_TX     0x1D0F // transmit, and each DMR burst sent
 #define REG_37_DMR_RX 0x1F1F // each DMR burst received
 #define AF_DMR        0x0140 // REG_AF in DMR receive: the raw audio out to the baseband
+#define AF_WIDE       0x6140 // ... in TETRA receive
 #define DMR_50_RX     0xBB20 // the raw baseband to the HR_C7000 (dmr_settings[])
 
 // Power on (AT1846InitSettings)
@@ -186,9 +187,18 @@ static void dmr_burst_rx(uint32_t frequency)
     trx_spi_write(0x50, DMR_50_RX);
 }
 
-static void dmr_af(bool on)
+// 0x47 0x6140, measured 2026-12-22 at 38.4 kHz: the discriminator flat to 4 kHz, -6 dB at 8, -10.5 at 10, -20 at 12,
+// 6 dB lower overall (DMR's 0x4048: nothing above 7 kHz)
+static void wide_baseband(bool on)
 {
-    trx_spi_write(REG_AF, on ? AF_DMR : AF_MUTED);
+    fd68xx_wide_baseband(on, AF_WIDE);
+}
+
+// FM's gain (0x13 = 0x037E) reads a signal as 0x03FB does, 15 dB under the highest (two radios, a carrier at 5 levels,
+// HackRF 2026-12-27). Counted from the highest, AM's S meter read 2 - 3 S units over FM's (#795)
+static int8_t am_gain_step(void)
+{
+    return fd68xx_am_gain_step(15);
 }
 
 trx_driver_t trx_fd6818 = {
@@ -208,13 +218,15 @@ trx_driver_t trx_fd6818 = {
     .set_demod = set_demod,
     .set_bandwidth = fd68xx_set_bandwidth,
     .am_gain_reset = fd68xx_am_gain_reset,
-    .am_gain_step = fd68xx_am_gain_step,
+    .am_gain_step = am_gain_step,
+    .am_wide = fd68xx_am_wide,
 
     .idle = fd68xx_idle,
     .set_band = set_band,
     .set_frequency = fd68xx_set_frequency,
     .rx_on = rx_on,
     .tune = fd68xx_tune,
+    .tune_tx = fd68xx_tune_tx,
     .transmit_prepare = transmit_prepare,
     .tx_on = tx_on,
     .set_mic_gain = fd68xx_set_mic_gain,
@@ -222,7 +234,7 @@ trx_driver_t trx_fd6818 = {
 
     .dmr_burst_tx = dmr_burst_tx,
     .dmr_burst_rx = dmr_burst_rx,
-    .dmr_af = dmr_af,
+    .dmr_af = fd68xx_dmr_af,
 
     .tx_tone = fd68xx_tx_tone,
     .tx_tone_end = fd68xx_tx_tone_end,
@@ -232,6 +244,7 @@ trx_driver_t trx_fd6818 = {
     .tx_fsk = fd68xx_tx_fsk,
     .tx_baseband = fd68xx_tx_baseband,
     .ssb_baseband = fd68xx_ssb_baseband,
+    .wide_baseband = wide_baseband,
     .rf_gain = fd68xx_rf_gain,
 
     .af_out = fd68xx_af_out,
@@ -239,4 +252,11 @@ trx_driver_t trx_fd6818 = {
     .set_rx_tone = fd68xx_set_rx_tone,
     .set_tx_tone = fd68xx_set_tx_tone,
     .rx_tone_detected = fd68xx_rx_tone_detected,
+    .fsk_rx = fd68xx_fsk_rx,
+    .fsk_rx_poll = fd68xx_fsk_rx_poll,
+
+    .freq_count = fd68xx_freq_count,
+    .freq_count_read = fd68xx_freq_count_read,
+    .css_scan = fd68xx_css_scan,
+    .css_scan_read = fd68xx_css_scan_read,
 };

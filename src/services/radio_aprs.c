@@ -74,8 +74,8 @@ radio_request_t radio_aprs_send(const uint8_t *bits, uint16_t bit_count, bool ba
     codeplug_channel_t c;
     radio_request_t id = 0;
 
-    // Not now: the radio busy, no channel, receive only
-    if (rs.is_transmitting || rs.ptt_down || rs.has_new_channel || rs.is_scanning || hotspot_active() ||
+    // Not now: the radio busy, a scan (not the dual watch held on its selected path for it), no channel, receive only
+    if (rs.is_transmitting || rs.ptt_down || rs.has_new_channel || scan_blocks_tx() || hotspot_active() ||
         !radio_get_channel(&c) || codeplug_channel_rx_only(&c)) {
         return 0;
     }
@@ -149,8 +149,9 @@ bool aprs_can_start(void)
     return (aprs_frequency != 0) || (is_fm() && !rs.dmr_running);
 }
 
-// LISTEN begins: on the beacon's own frequency, the radio tuned there (FM, the channel's width, no tones, no VOX); the
-// user's channel kept, the UI still showing it
+// LISTEN begins: on the beacon's own frequency, the radio tuned there (FM, no tones, no VOX); the user's channel kept, the UI
+// still showing it. 25 kHz wide, as APRS is: with a narrow channel's width the tones had half the deviation (1.9 kHz, 3.8
+// wide, #755). An FM channel on that frequency already keeps its own width
 void aprs_tune(void)
 {
     static codeplug_channel_t beacon; // not on the radio task's stack
@@ -161,6 +162,9 @@ void aprs_tune(void)
     tuned_from_digital = !is_analog();
     memcpy(&saved, &rs.channel, sizeof(saved));
     memcpy(&beacon, &rs.channel, sizeof(beacon));
+    if (!is_fm() || (rs.channel.rx_freq != aprs_frequency)) {
+        beacon.flag4 |= FLAG4_WIDE;
+    }
     beacon.rx_freq = aprs_frequency;
     beacon.tx_freq = aprs_frequency;
     beacon.mode = CODEPLUG_MODE_FM;

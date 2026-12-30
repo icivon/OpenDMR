@@ -42,12 +42,14 @@
 #include "settings.h"
 #include "channel_screen.h"
 #include "vfo_screen.h"
+#include "scan_ident.h"
 #include "channel_grid.h"
 #include "channel_value.h"
 #include "menus.h"
 #include "key_settings.h"
 #include "dual_watch.h"
 #include "power.h"
+#include "idle.h"
 #include "input.h"
 #include "cli.h"
 
@@ -56,7 +58,8 @@
 // The screens with a name in the state (the others: "other")
 extern const ui_screen_t channel_screen, vfo_screen, dual_watch_screen, channel_details_screen, fm_radio_screen,
     gps_screen, rssi_screen, satellite_screen, last_heard_screen, number_entry_screen, pin_screen, cps_screen,
-    hotspot_screen, message_box_screen, calibration_screen, freq_cal_screen;
+    hotspot_screen, message_box_screen, calibration_screen, freq_cal_screen, ident_screen, freq_entry_screen,
+    acars_screen, weather_screen;
 
 static const struct {
     const ui_screen_t *screen;
@@ -76,6 +79,7 @@ static const struct {
     {&satellite_screen, "satellite"},
     {&last_heard_screen, "last_heard"},
     {&number_entry_screen, "number_entry"},
+    {&freq_entry_screen, "freq_entry"},
     {&pin_screen, "pin"},
     {&cps_screen, "cps"},
     {&hotspot_screen, "hotspot"},
@@ -83,6 +87,9 @@ static const struct {
     {&message_box_screen, "message_box"},
     {&calibration_screen, "calibration"},
     {&freq_cal_screen, "freq_cal"},
+    {&ident_screen, "ident"},
+    {&acars_screen, "acars"},
+    {&weather_screen, "weather"},
     {&firmware_info_screen, "firmware_info"},
     {&radio_info_screen, "radio_info"},
 };
@@ -110,13 +117,15 @@ static void state_ui(cli_out_t *out)
     cli_put(out, "home", "%s", vfo_screen_is_home() ? "vfo" : "channel");
 }
 
-// A tone as "set" takes it: none, 88.5, D023N, D023I
+// A tone as "set" takes it: none, 88.5, D023N, D023I, 1050
 static void tone_text(uint16_t tone, char *out, size_t size)
 {
     if (tone == CODEPLUG_CSS_NONE) {
         snprintf(out, size, "none");
     } else if (tone & TONES_DCS) {
         snprintf(out, size, "D%03X%c", (unsigned)(tone & TONES_DCS_CODE), (tone & TONES_DCS_INVERTED) ? 'I' : 'N');
+    } else if (tones_is_alarm(tone)) {
+        snprintf(out, size, "%X", (unsigned)(tone & ~TONES_ALARM));
     } else {
         snprintf(out, size, "%u.%u", (unsigned)(tone / 10), (unsigned)(tone % 10));
     }
@@ -148,7 +157,8 @@ static void put_on_air(cli_out_t *out, const codeplug_channel_t *r)
             cli_put(out, "on_mode", "M17 can=%u", (unsigned)codeplug_m17_can(r));
             break;
         case CODEPLUG_MODE_YSF:
-            cli_put(out, "on_mode", "YSF dgid=%u", (unsigned)codeplug_ysf_dgid(r));
+            cli_put(out, "on_mode", "YSF dgid=%u rate=%s", (unsigned)codeplug_ysf_dgid(r),
+                    codeplug_channel_ysf_vw(r) ? "vw" : "dn");
             break;
         default:
             tone_text(r->rx_tone, a, sizeof(a));
@@ -171,6 +181,14 @@ static void state_channel(cli_out_t *out)
         cli_put(out, "tx", "%lu", (unsigned long)v->tx_freq);
         cli_put(out, "mode", "%s", codeplug_mode_name(v->mode));
         cli_put(out, "scan", "%s", SCAN_STATES[vfo_screen_scanning()]);
+
+        uint32_t frequency; // the last signal the scan identified
+        int dbm;
+        char what[40];
+
+        if (scan_ident_row(0, &frequency, what, sizeof(what), &dbm)) {
+            cli_put(out, "scan_found", "%lu %d %s", (unsigned long)frequency, dbm, what);
+        }
     } else {
         codeplug_channel_t c;
         int number = channel_screen_channel;
@@ -201,7 +219,7 @@ static void state_channel(cli_out_t *out)
 }
 
 // "dual": on, its paths (A / B for the VFOs, else the channel's number), the selected one and the one on the radio
-// (1 / 2), its state (watching, checking, receiving, hang)
+// (1 / 2), its state (watching, checking, receiving, hang), each path's last call
 static void put_path(cli_out_t *out, const char *key, int16_t ref)
 {
     if (ref < 0) {
@@ -223,6 +241,15 @@ static void state_dual(cli_out_t *out)
     cli_put(out, "dual_current", "%d", info.current + 1);
     cli_put(out, "dual_tx", "%d", info.tx + 1);
     cli_put(out, "dual_state", "%s", info.state);
+    for (int i = 0; i < 2; i++) { // the last call on the path's card (#734)
+        const char *key = (i == 0) ? "dual_last1" : "dual_last2";
+
+        if (!info.last_shown[i]) {
+            cli_put(out, key, "none");
+        } else {
+            cli_put(out, key, "%s %s", info.last_time[i], info.last_who[i]);
+        }
+    }
 }
 
 const cli_state_t cli_ui_states[] = {
@@ -368,6 +395,15 @@ static void run_power_off(cli_args_t *args, cli_out_t *out)
     cli_ok(out);
 }
 
+// sleep: the auto sleep now (the input task at its next second check); a key or the knob wakes the radio, a "key" from
+// the cable too
+static void run_sleep(cli_args_t *args, cli_out_t *out)
+{
+    (void)args;
+    idle_sleep_now();
+    cli_ok(out);
+}
+
 // The screen drawn again: a screenshot asks for a strip (framebuffer.h fb_capture_strip()), then this
 static void run_redraw(cli_args_t *args, cli_out_t *out)
 {
@@ -424,14 +460,15 @@ static void run_notice(cli_args_t *args, cli_out_t *out)
 #define SET_SQL     0x0100
 #define SET_BW      0x0200
 #define SET_VFO     0x0400 // vfo=A|B: that VFO, whatever is shown (the UI task's hook, cli_ui_event()), not the screen's
-#define SET_RATE    0x0800 // NXDN: rate=48|96 (codeplug_channel_nxdn96())
+#define SET_RATE    0x0800 // NXDN: rate=48|96 (codeplug_channel_nxdn96()); YSF: rate=dn|vw (codeplug_channel_ysf_vw())
 
 typedef struct {
     uint16_t what; // SET_x
     int vfo;       // with SET_VFO: 0 A, 1 B
     uint32_t rx, tx;
     uint8_t mode, ts, power, sql;
-    bool wide, nxdn96;
+    bool wide;
+    uint8_t rate_flag; // with SET_RATE: CODEPLUG_FLAG3_NXDN96 or CODEPLUG_FLAG3_YSF_VW when on, else 0
     uint16_t colour; // the mode's value (cc, nac, ran, can or dgid)
     uint16_t rx_tone, tx_tone;
 } cli_set_t;
@@ -442,11 +479,15 @@ static volatile bool pending_taken;
 static volatile int dual_pending = -1; // "dual on|off": 1 / 0 for the UI task's hook, -1 none
 static volatile bool dual_taken;
 
-// none, 88.5 (CTCSS, Hz), D023N / D023I (DCS, octal digits): as tone_text() writes them
+// none, 88.5 (CTCSS, Hz), 1050 / 1750 (alarm tones), D023N / D023I (DCS, octal digits): as tone_text() writes them
 static bool parse_tone(const char *s, uint16_t *value)
 {
     if (strcmp(s, "none") == 0) {
         *value = CODEPLUG_CSS_NONE;
+        return true;
+    }
+    if ((strcmp(s, "1050") == 0) || (strcmp(s, "1750") == 0)) { // receive only
+        *value = (s[1] == '0') ? TONES_ALARM_1050 : TONES_ALARM_1750;
         return true;
     }
     if ((s[0] == 'D') && (strlen(s) == 5) && ((s[4] == 'N') || (s[4] == 'I'))) {
@@ -482,7 +523,7 @@ static bool parse_tone(const char *s, uint16_t *value)
 
 static bool parse_mode(const char *s, uint8_t *mode)
 {
-    for (uint8_t m = CODEPLUG_MODE_FM; m <= CODEPLUG_MODE_DSTAR; m++) {
+    for (uint8_t m = CODEPLUG_MODE_FM; m < CODEPLUG_MODES; m++) {
         if (strcmp(s, codeplug_mode_name(m)) == 0) {
             *mode = m;
             return true;
@@ -593,7 +634,7 @@ static bool parse_set(const cli_args_t *args, uint8_t mode_now, cli_set_t *s, cl
         s->what |= SET_RX_TONE;
     }
     if ((v = cli_value(args, "tx_tone"))) {
-        if (!parse_tone(v, &s->tx_tone)) {
+        if (!parse_tone(v, &s->tx_tone) || tones_is_alarm(s->tx_tone)) {
             cli_error(out, "tx_tone=%s", v);
             return false;
         }
@@ -601,12 +642,14 @@ static bool parse_set(const cli_args_t *args, uint8_t mode_now, cli_set_t *s, cl
     }
 
     uint8_t mode = (s->what & SET_MODE) ? s->mode : mode_now; // the mode's own value: of the mode it will have
-    if ((v = cli_value(args, "rate"))) {                      // NXDN only: NXDN48 / NXDN96
-        if ((mode != CODEPLUG_MODE_NXDN) || ((strcmp(v, "48") != 0) && (strcmp(v, "96") != 0))) {
+    if ((v = cli_value(args, "rate"))) { // NXDN: NXDN48 / NXDN96; YSF: DN / VW
+        bool nxdn = (mode == CODEPLUG_MODE_NXDN) && (!strcmp(v, "48") || !strcmp(v, "96"));
+        bool ysf = (mode == CODEPLUG_MODE_YSF) && (!strcmp(v, "dn") || !strcmp(v, "vw"));
+        if (!nxdn && !ysf) {
             cli_error(out, "rate=%s", v);
             return false;
         }
-        s->nxdn96 = (strcmp(v, "96") == 0);
+        s->rate_flag = !strcmp(v, "96") ? CODEPLUG_FLAG3_NXDN96 : (!strcmp(v, "vw") ? CODEPLUG_FLAG3_YSF_VW : 0);
         s->what |= SET_RATE;
     }
     int32_t max;
@@ -661,7 +704,7 @@ static void apply_values(codeplug_channel_t *c, const cli_set_t *s)
         c->flag4 = (uint8_t)((c->flag4 & ~0x02) | (s->wide ? 0x02 : 0));
     }
     if (s->what & SET_RATE) {
-        c->flag3 = (uint8_t)((c->flag3 & ~CODEPLUG_FLAG3_NXDN96) | (s->nxdn96 ? CODEPLUG_FLAG3_NXDN96 : 0));
+        c->flag3 = (uint8_t)((c->flag3 & ~(CODEPLUG_FLAG3_NXDN96 | CODEPLUG_FLAG3_YSF_VW)) | s->rate_flag);
     }
     if (s->what & SET_RX_TONE) {
         c->rx_tone = s->rx_tone;
@@ -806,12 +849,14 @@ const cli_command_t cli_ui_commands[] = {
     {"knob", "", run_knob},
     // ptt on|off: the PTT pressed or released; press|release: held, scanned by the input task (long, repeats)
     {"ptt", "", run_ptt},
-    // power off: saved as at power off, then dark as after the auto power off (the knob on: the power stays on)
+    // power off: saved as at power off, then dark (the knob on: the power stays on)
     {"power off", "", run_power_off},
+    // sleep: the auto sleep now; a key (or "key" here) wakes the radio
+    {"sleep", "", run_sleep},
     // set [vfo=A|B] KEY=VALUE ...: the VFO or the channel shown (vfo=: that VFO, whatever is shown), as the keys would (a VFO saved at power off, a channel's until
     // it is loaded again): rx= tx= (10 Hz) mode=FM|DMR|AM|USB|LSB|P25|NXDN|M17|YSF|D-STAR ts=1|2 power=0-10 (0: the master's) sql=0-21
     // bw=12.5|25 rx_tone= tx_tone=none|88.5|D023N|D023I; the mode's value: cc= (DMR) nac= (P25, hex) ran= (NXDN)
-    // can= (M17) dgid= (YSF); NXDN: rate=48|96 (NXDN48 / NXDN96)
+    // can= (M17) dgid= (YSF); NXDN: rate=48|96 (NXDN48 / NXDN96); YSF: rate=dn|vw
     {"set", "", run_set},
     // dual on|off: the dual watch, as the quick menu turns it on or off
     {"dual", "", run_dual},

@@ -35,6 +35,7 @@
 #include "debug_log.h"
 #include "keymap.h"
 #include "quick_keys.h"
+#include "key_settings.h"
 #include "FreeRTOS.h"
 #include "task.h"
 #include "hw.h"
@@ -51,6 +52,8 @@
 #include "radio.h"
 #include "gps.h"
 #include "rx_capture.h"
+#include "sstv_rx.h"
+#include "sstv_tx.h"
 #include "sound.h"
 #include "flash.h"
 #include "systime.h"
@@ -72,6 +75,7 @@
 #include "cps_screen.h"
 #include "security.h"
 #include "extra_options.h"
+#include "scan_zones.h"
 #include "freq_cal.h"
 #include "pin_screen.h"
 #include "lock_screen.h"
@@ -80,13 +84,47 @@
 #include "cli.h"
 #include "sms.h"
 #include "sms_screen.h"
+#include "contacts.h"
+#include "aprs_station.h"
 #include "p25_lockouts.h"
+#include "fwdata.h"
+#include "sleep.h"
 
 volatile unsigned long freertos_assert_line = 0;
+
+static bool is_key_event(const ui_event_t *ev)
+{
+    return (ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_KEY_LONG) ||
+           (ev->type == UI_EVENT_KEY_REPEAT) || (ev->type == UI_EVENT_KEY_RELEASE);
+}
+
+// The Backlight on/off key (Key settings; SK1 + Right by default): in Manual mode it toggles the light from any
+// screen, also while the keypad is locked, and the keys never reach the screen. Key settings still gets them while it
+// waits for new keys; another action's long press on the same keys is left to the screen.
+static bool backlight_hook(const ui_event_t *ev)
+{
+    if (!is_key_event(ev) || (ev->key >= UI_KEY_COUNT) || key_settings_capturing()) {
+        return false;
+    }
+    keymap_action_t action = keymap_action(ev, KEYMAP_SCREEN_ALL);
+    bool owns = keymap_action_owns(KEYMAP_BACKLIGHT, ev);
+
+    if (action == KEYMAP_BACKLIGHT) {
+        display_light_toggle();
+        return true;
+    }
+    return (action == KEYMAP_NONE) && owns;
+}
 
 // The screens that go over all others: the hotspot's (not while secured: security.h), the CPS's
 static bool screen_hooks(const ui_event_t *ev)
 {
+    if (sleep_hook(ev)) { // the auto sleep, first: a key from the cable that wakes the radio does only that
+        return true;
+    }
+    if (backlight_hook(ev)) {
+        return true;
+    }
     cli_ui_event(ev); // the command line's "set vfo=" and "dual on|off" (cli_ui.c)
     language_poll(); // languages or fonts written by the CPS
     if ((ev->type == UI_EVENT_DATA) && (ev->what & (UI_DATA_TIME | UI_DATA_GPS)) &&
@@ -104,9 +142,11 @@ int main(void)
     leds_init();
 
     flash_init();
+    fwdata_check(); // the overlays and the accented letters in the data flash: this build's?
     debug_log_init();
     security_load();
     extra_options_load();
+    scan_zones_load();
     sms_init();
     panel_init();
     theme_init();
@@ -141,11 +181,15 @@ int main(void)
     radio_start();
     gps_start();
     rx_capture_start(); // debug: the received AMBE frames to the flash
+    sstv_rx_init();     // the SSTV receiver's flash writer
+    sstv_tx_init();     // the SSTV sender
     sound_start();
     sound_play_boot();
     display_theme_apply(); // the settings and the clock read
     ui_set_event_hook(screen_hooks);
     sms_screen_init();
+    contacts_init();
+    aprs_station_init();
     // the power-on PIN first, else the lock screen (the lock PIN), else the FM radio if it was on
     const ui_screen_t *on_top = security_boot_locked()
                                     ? &pin_screen

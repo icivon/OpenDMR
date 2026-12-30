@@ -60,7 +60,8 @@ static void changed(void)
 bool last_heard_is_callsign(const last_heard_entry_t *entry)
 {
     return (entry->timeslot == LAST_HEARD_TS_M17) || (entry->timeslot == LAST_HEARD_TS_YSF) ||
-           (entry->timeslot == LAST_HEARD_TS_DSTAR) || (entry->timeslot == LAST_HEARD_TS_APRS);
+           (entry->timeslot == LAST_HEARD_TS_DSTAR) || (entry->timeslot == LAST_HEARD_TS_APRS) ||
+           (entry->timeslot == LAST_HEARD_TS_MDC);
 }
 
 uint8_t last_heard_mode(const last_heard_entry_t *entry)
@@ -76,21 +77,36 @@ uint8_t last_heard_mode(const last_heard_entry_t *entry)
             return CODEPLUG_MODE_YSF;
         case LAST_HEARD_TS_DSTAR:
             return CODEPLUG_MODE_DSTAR;
+        case LAST_HEARD_TS_TETRA:
+        case LAST_HEARD_TS_TETRA_DM:
+            return CODEPLUG_MODE_TETRA;
         case LAST_HEARD_TS_APRS:
+        case LAST_HEARD_TS_MDC:
             return CODEPLUG_MODE_FM;
         default:
             return CODEPLUG_MODE_DMR;
     }
 }
 
-// Where the caller is in the order; -1: not there. An ID mode's by its ID, a callsign mode's by its callsign and mode
+// The numbers an ID mode's caller's ID is one of: NXDN's and TETRA's their own, the others' DMR IDs
+static uint8_t numbers_of(uint8_t timeslot)
+{
+    return (timeslot == LAST_HEARD_TS_TETRA_DM) ? LAST_HEARD_TS_TETRA
+           : ((timeslot == LAST_HEARD_TS_TETRA) || (timeslot == LAST_HEARD_TS_NXDN)) ? timeslot
+                                                                                      : 0;
+}
+
+// Where the caller is in the order; -1: not there. mode: its timeslot (a LAST_HEARD_TS_x). An ID mode's by its ID (an
+// NXDN or TETRA ID a number of its own: never another mode's caller with the same number, #401), a callsign mode's by its
+// callsign and mode
 static int find(uint32_t id, uint8_t mode, const char *callsign)
 {
     for (int i = 0; i < count; i++) {
         const last_heard_entry_t *e = &entries[order[i]];
 
         if (callsign ? ((e->timeslot == mode) && (strcmp(e->text, callsign) == 0))
-                     : (!last_heard_is_callsign(e) && (e->id == id))) {
+                     : (!last_heard_is_callsign(e) && (e->id == id) &&
+                        (numbers_of(e->timeslot) == numbers_of(mode)))) {
             return i;
         }
     }
@@ -119,7 +135,7 @@ void last_heard_add(uint32_t id, uint32_t tg_or_pc, uint8_t timeslot, const char
 {
     taskENTER_CRITICAL();
 
-    uint8_t slot = to_top(find(id, 0, NULL));
+    uint8_t slot = to_top(find(id, timeslot, NULL));
 
     entries[slot].id = id;
     entries[slot].tg_or_pc = tg_or_pc;

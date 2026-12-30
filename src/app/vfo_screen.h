@@ -34,6 +34,7 @@
 #include "codeplug.h"
 #include "font.h"
 #include "widgets.h"
+#include "ident_radio.h"
 
 // The VFO screen (docs/ui-design.md 5.2): the home screen in VFO mode
 extern const ui_screen_t vfo_screen;
@@ -43,8 +44,13 @@ extern const ui_screen_t vfo_screen;
 #define VFO_SCREEN_MENU_CHANNEL 36
 
 // The step of a VFO or channel: index (vfo_flag5 >> 4) into the steps (VFO_FREQ_STEP_TABLE); USB and LSB their own
-#define VFO_SCREEN_STEPS 8
-unsigned vfo_screen_step_of(const codeplug_channel_t *v); // in 10 Hz: 2.5 - 50 kHz, USB / LSB 0.1 - 10 kHz
+#define VFO_SCREEN_STEPS 9
+// in 10 Hz: 2.5 - 50 kHz and 8.33 (RADIO_STEP_8K33), USB / LSB 0.1 - 10 kHz
+unsigned vfo_screen_step_of(const codeplug_channel_t *v);
+unsigned vfo_screen_step_count(const codeplug_channel_t *v); // the steps its mode offers (USB / LSB: one less)
+// frequency moved by steps of the channel's step; 8.33 kHz: from the channel numbers, a frequency between two first
+// to the next one that way
+uint32_t vfo_screen_step_frequency(const codeplug_channel_t *v, uint32_t frequency, int steps);
 void vfo_screen_step_mode_changed(codeplug_channel_t *v, uint8_t old_mode); // to or from USB / LSB: the first step
 
 bool vfo_screen_is_home(void); // VFO mode (else channel mode)
@@ -58,6 +64,8 @@ codeplug_channel_t *vfo_screen_vfo(int vfo);
 void vfo_screen_mark_changed(int vfo);
 void vfo_screen_save(int vfo); // after a change from another screen: written to the codeplug at once
 void vfo_screen_set_power(uint8_t power); // Power To All (codeplug_set_all_power()): the VFOs in RAM take it
+// A signal the scan identified (scan_ident.c): the VFO in use on its frequency (the TX offset kept) and mode, shown
+void vfo_screen_take_found(uint32_t frequency, const ident_result_t *found);
 int vfo_screen_scanning(void);    // 0 no scan, 1 scanning, 2 standing on a signal (the test interface)
 void vfo_screen_tone_scan(int type); // the quick menu: the receive tone scanned (0 all, 1 CTCSS, 2 DCS, 3 iDCS)
 // The dual watch: a frequency being typed drawn at x, y in font (false: none); typed

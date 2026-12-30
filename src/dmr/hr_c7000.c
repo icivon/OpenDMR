@@ -36,6 +36,7 @@
 #include "systime.h"
 #include "p25_phy.h"
 #include "trx.h"
+#include "modem.h"
 
 #define QSODATA_TIMER_TIMEOUT            2400
 #define QSODATA_RX_BEEP_TIMER_TIMEOUT   (QSODATA_TIMER_TIMEOUT - 1000)
@@ -79,7 +80,8 @@
 
 #define HRC7000_TASK_PRIORITY 5 // above the radio task (4): the timeslot work can't wait
 static StaticTask_t hrc7000Task;
-static StackType_t hrc7000TaskStack[2048]; // as the main firmware (2048 words): the AMBE codec runs on it
+static StackType_t hrc7000TaskStack[256]; // 1 KB: 228 bytes used at most (hotspot). No voice codec on it (~6.5 KB):
+                                          // the software receiver's task has it (services/afrx.c)
 
 
 static const uint8_t SILENCE_AUDIO[AMBE_AUDIO_LENGTH] = {
@@ -215,7 +217,6 @@ static struct
 	volatile int lastRxColorCodeCount;
 	volatile uint32_t lastRxColorCodeTime;
 	volatile bool ccHold;
-	uint8_t bufferLimitReachedCount;
 	volatile int ccHoldTimer;
 	volatile uint32_t ccHoldReleaseTickTime;
 	int wakeTriesCount;
@@ -269,7 +270,6 @@ static struct
 		.lastRxColorCode = 0xFF,
 		.lastRxColorCodeCount = 0,
 		.lastRxColorCodeTime = 0,
-		.bufferLimitReachedCount = 0,
 		.ccHold = true,
 		.ccHoldTimer = 0,
 		.ccHoldReleaseTickTime = 0,
@@ -341,8 +341,7 @@ void HRC7000FlushMusic(void)
 
 void HRC7000SetMicGainDMR(uint8_t gain)
 {
-	*GCR_ADCL = gain;
-	*GCR_ADCL |= BITSET(7);
+	modem_digital_mic_gain(gain); // every digital mode's transmission (radio_rf.c RF_SETUP), #673
 }
 
 static inline bool hrc7000CrcIsValid(void)
@@ -2510,26 +2509,7 @@ void hrc7000Tick(void)
 					hrc.hotspotDMRTxFrameBufferEmpty = false;
 				}
 			}
-			else
-			{
-				// Once there are 2 buffers available they can be encoded into one AMBE block
-				// The will happen  prior to the data being needed in the TS ISR, so that by the time tick_codec_encode encodes complete,
-				// the data is ready to be used in the TS ISR
-				// This task runs once per 10 ms OS tick and an encode takes ~13 ms, so one encode per pass
-				// only reached ~45 of the 50 AMBE blocks/s: allow a second one when samples are waiting.
-				for (int encodes = 0; (encodes < 2) && (wavbuffer_count >= 2); encodes++)
-				{
-					codecEncodeBlock((uint8_t *)hrc.deferredUpdateBufferInPtr); // was commented out, so every voice frame was silence
-
-					hrc.deferredUpdateBufferInPtr += LENGTH_AMBE_BLOCK;
-
-					if (hrc.deferredUpdateBufferInPtr > DEFERRED_UPDATE_BUFFER_END)
-					{
-						hrc.deferredUpdateBufferInPtr = deferredUpdateBuffer;
-					}
-					hrc.ambeBufferCount++;
-				}
-			}
+			// else: the voice is sent in software (services/dmr_soft.c), not by this engine
 		}
 	}
 	else
@@ -2594,56 +2574,12 @@ void hrc7000Tick(void)
 				}
 			}
 
-			// The burst to decode is taken with the interrupts off, and decoded with them on: the decode takes
-			// longer than the playback's 10 ms buffer (3 frames, about 15 ms with our vocoder, 11 ms with the
-			// stock one), and with the interrupts off the playback ran dry: gaps of 60 ms and clicks in the audio
-			uint8_t burst[27];
-			bool decodeBurst = false;
+			// A call is received and decoded in software (services/dmr_soft.c), not by this engine
 			CPU_SR_ALLOC();
 			CPU_CRITICAL_ENTER();
-
-			if (hrc.hasEncodedAudio || hrc.insertSilenceFrame)
-			{
-
-				// voice prompts take priority over incoming DMR audio
-				if ((voicePromptsIsPlaying() == false) && (soundMelodyIsPlaying() == false))
-				{
-
-					if ((WAV_BUFFER_COUNT - wavbuffer_count) < 3) // If we're running low on audio decoding storage
-					{
-						hrc.bufferLimitReachedCount = 6; // cancels decoding of the next 6 buffers.
-					}
-
-					if (hrc.bufferLimitReachedCount > 0)
-					{
-						hrc.bufferLimitReachedCount--;
-					}
-					else
-					{
-
-						memcpy(burst, (uint8_t *)((hrc.hasAbnormalExit || hrc.insertSilenceFrame) ? SILENCE_AUDIO : (DMR_frame_buffer + LC_DATA_LENGTH)), sizeof(burst));
-						decodeBurst = true;
-
-					}
-				}
-
-				// Will process the encoded audio on the next call, silence was inserted
-				if ((hrc.hasEncodedAudio && hrc.insertSilenceFrame) == false)
-				{
-					hrc.hasEncodedAudio = false;
-				}
-
-				hrc.insertSilenceFrame = false;
-				hrc.hasAbnormalExit = false; // Clear abnormal exit
-			}
-			CPU_CRITICAL_EXIT();
-
-			if (decodeBurst)
-			{
-				codecDecode(burst, 3);
-			}
-
-			CPU_CRITICAL_ENTER();
+			hrc.hasEncodedAudio = false;
+			hrc.insertSilenceFrame = false;
+			hrc.hasAbnormalExit = false;
 			soundTickRXBuffer();
 			CPU_CRITICAL_EXIT();
 

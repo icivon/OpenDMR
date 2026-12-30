@@ -43,7 +43,7 @@
 #include "ui.h"
 #include "widgets.h"
 
-#define STACK_DEPTH      8
+#define STACK_DEPTH      10 // the deepest: home, menu, tools, satellite, messages, a box, reading, writing, quick texts
 #define QUEUE_LENGTH     16
 #define UI_TASK_PRIORITY 2
 
@@ -57,6 +57,7 @@ typedef struct {
     const ui_screen_t *screen;
     void *arg;     // given to ui_push(), kept for the level
     int32_t state; // the screen's own value for this level (e.g. the selected row of a list)
+    int32_t first; // a list's first item shown + 1 (ui_first()); 0: not drawn yet
     uint8_t icon;  // of the menu item that opened it, on its title (ui_push_titled()); UI_NO_ICON: none
 } level_t;
 
@@ -197,6 +198,7 @@ void ui_push_titled(const ui_screen_t *screen, void *arg, uint8_t icon)
     stack[depth].screen = screen;
     stack[depth].arg = arg;
     stack[depth].state = 0;
+    stack[depth].first = 0;
     stack[depth].icon = icon;
     depth++;
     enter_top(arg);
@@ -221,6 +223,7 @@ void ui_replace(const ui_screen_t *screen, void *arg)
     stack[depth - 1].screen = screen; // the level's icon kept: the same item's screens one after the other
     stack[depth - 1].arg = arg;
     stack[depth - 1].state = 0;
+    stack[depth - 1].first = 0;
     enter_top(arg);
 }
 
@@ -292,6 +295,13 @@ int32_t *ui_state(void)
     return (depth > 0) ? &stack[depth - 1].state : &none;
 }
 
+int32_t *ui_first(void)
+{
+    static int32_t none;
+
+    return (depth > 0) ? &stack[depth - 1].first : &none;
+}
+
 void ui_key_beep(const int16_t *melody)
 {
     key_beep = melody;
@@ -358,9 +368,9 @@ static void banner_copy(char *out, const char *in)
     out[UI_BANNER_TEXT_MAX] = 0;
 }
 
-bool ui_notify_banner(const char *title, const char *right, const char *line, uint32_t ms)
+bool ui_notify_banner(const char *title, const char *right, const char *line, uint32_t ms, bool open)
 {
-    ui_event_t ev = {.type = UI_EVENT_BANNER};
+    ui_event_t ev = {.type = UI_EVENT_BANNER, .key = open};
 
     taskENTER_CRITICAL();
     banner_copy(banner_asked.title, title);
@@ -372,12 +382,19 @@ bool ui_notify_banner(const char *title, const char *right, const char *line, ui
     return ui_post(&ev);
 }
 
-static void (*notice_actions[UI_NOTICE_MAIL + 1])(void);
-static text_id_t notice_labels[UI_NOTICE_MAIL + 1];
+static bool (*banner_action)(const char *title, bool automatic);
+
+void ui_set_banner_action(bool (*action)(const char *title, bool automatic))
+{
+    banner_action = action;
+}
+
+static void (*notice_actions[UI_NOTICE_CALL + 1])(void);
+static text_id_t notice_labels[UI_NOTICE_CALL + 1];
 
 void ui_set_notice_action(ui_notice_kind_t kind, void (*action)(void), text_id_t label)
 {
-    if (kind <= UI_NOTICE_MAIL) {
+    if (kind <= UI_NOTICE_CALL) {
         notice_actions[kind] = action;
         notice_labels[kind] = label;
     }
@@ -390,6 +407,31 @@ static TickType_t wait_until(TickType_t wait, uint32_t due_ms, uint32_t now)
     TickType_t until = (left > 0) ? pdMS_TO_TICKS(left) : 0;
 
     return (until < wait) ? until : wait;
+}
+
+// The screens under others that go on there (ui_screen_t.covered): each done when due; the wait until the next
+static TickType_t covered_run(TickType_t wait, uint32_t now)
+{
+    static uint32_t due_ms;
+    bool any = false;
+    bool due = ((int32_t)(due_ms - now) <= 0);
+
+    for (int i = 0; i < (depth - 1); i++) {
+        if (stack[i].screen->covered) {
+            any = true;
+            if (due) {
+                stack[i].screen->covered();
+            }
+        }
+    }
+    if (!any) {
+        return wait;
+    }
+    if (due) {
+        due_ms = now + UI_COVERED_MS;
+        ui_tune();
+    }
+    return wait_until(wait, due_ms, now);
 }
 
 // The notice and the banner closed when their time is up (true: one was)
@@ -420,6 +462,11 @@ static bool notice_event(const ui_event_t *ev)
         taskENTER_CRITICAL();
         banner.text = banner_asked;
         taskEXIT_CRITICAL();
+        redraw = true;
+        if (ev->key && banner_action && banner_action(banner.text.title, true)) {
+            banner.showing = false; // opened instead
+            return true;
+        }
         banner.showing = true;
         banner.due_ms = systime_get_ms() + (ev->modifiers * 100u);
         redraw = true;
@@ -428,6 +475,11 @@ static bool notice_event(const ui_event_t *ev)
     if (banner.showing && ((ev->type == UI_EVENT_KEY_PRESS) || (ev->type == UI_EVENT_ROTARY))) {
         banner.showing = false; // the event goes on (to the notice, the screen)
         redraw = true;
+        if (!notice.showing && (ev->type == UI_EVENT_KEY_PRESS) && (ev->key == UI_KEY_GREEN) && !ev->modifiers &&
+            banner_action && banner_action(banner.text.title, false)) {
+            notice.swallowed_key = ev->key; // its release too
+            return true;
+        }
     }
     if (ev->type == UI_EVENT_NOTICE) {
         notice.showing = true;
@@ -453,7 +505,7 @@ static bool notice_event(const ui_event_t *ev)
         notice.showing = false;
         redraw = true;
         if ((ev->type == UI_EVENT_KEY_PRESS) && (ev->key == UI_KEY_GREEN) && !ev->modifiers &&
-            (notice.kind <= UI_NOTICE_MAIL) && notice_actions[notice.kind]) {
+            (notice.kind <= UI_NOTICE_CALL) && notice_actions[notice.kind]) {
             notice.swallowed_key = ev->key; // its release too
             notice_actions[notice.kind]();
             return true;
@@ -512,11 +564,11 @@ static void draw_screen(void)
         top()->draw();
     }
     if (banner.showing) {
-        card_banner_draw(banner.text.title, banner.text.right, banner.text.line);
+        card_banner_draw(banner.text.title, banner.text.right, banner.text.line, banner_action != NULL);
     }
     if (notice.showing) {
         ui_notice_draw(notice.line1, notice.line2, (notice.line2 == NOTICE_TEXT) ? notice_text : NULL, notice.kind);
-        if ((notice.kind <= UI_NOTICE_MAIL) && notice_actions[notice.kind]) {
+        if ((notice.kind <= UI_NOTICE_CALL) && notice_actions[notice.kind]) {
             bars_draw_keys(text(notice_labels[notice.kind]), text(TEXT_UI_CLOSE));
         }
     }
@@ -604,6 +656,7 @@ static void ui_task(void *arg)
         if (banner.showing) {
             wait = wait_until(wait, banner.due_ms, now);
         }
+        wait = covered_run(wait, now);
 
         // the notice's time up, the screen's timer when it is due: looked at before the queue, not only when it times
         // out (see below)

@@ -34,6 +34,9 @@
  * 0, then their R = 1/2, K = 7 convolutional code; the 14 bytes interleaved bit by bit (16 x 7), the whole packet
  * with the preamble and the sync differentially coded and inverted. Checked against the known packet: 01 80 1234 gives
  * the CRC 2E3E and the code 6580A862DD8808.
+ *
+ * Received (#472) the other way round, as the MDC1200 receiver of the same firmware: the differential code undone, the
+ * bits put back in order, the convolutional code's syndrome correcting a bit where 3 of its 4 checks fail, the CRC.
  */
 
 #include <string.h>
@@ -126,4 +129,94 @@ void mdc1200_encode(uint8_t packet[MDC1200_PACKET_SIZE], uint8_t op, uint8_t arg
     add_code(data);
     interleave(data);
     differential(packet, MDC1200_PACKET_SIZE);
+}
+
+/* ---- receiving ---- */
+
+// The sync's bytes 1 - 4 as sent (differentially coded after the preamble's zeros, inverted): the FFSK receiver's sync
+const uint8_t MDC1200_RX_SYNC[4] = {0x72, 0x40, 0x99, 0xA7};
+
+#define SYNC_LAST_BIT 1 // the sync's last bit (0x6F), before the differential code: where the data's code goes on
+
+// The differential code undone (the inverse of differential()): a 0 on the air is a bit like the one before
+static void undifferential(const uint8_t *in, uint8_t *out, int length)
+{
+    uint8_t previous = SYNC_LAST_BIT;
+
+    for (int i = 0; i < length; i++) {
+        uint8_t byte = 0;
+
+        for (int bit = 7; bit >= 0; bit--) {
+            uint8_t now = previous ^ (uint8_t)(((in[i] >> bit) & 1) ^ 1);
+
+            byte |= (uint8_t)(now << bit);
+            previous = now;
+        }
+        out[i] = byte;
+    }
+}
+
+// The bits back to their order (the inverse of interleave())
+static void deinterleave(uint8_t data[CODED_SIZE])
+{
+    uint8_t bits[CODED_BITS];
+    uint8_t out[CODED_SIZE] = {0};
+    int place = 0;
+
+    for (int i = 0; i < CODED_BITS; i++) {
+        bits[i] = (data[i / 8] >> (7 - (i % 8))) & 1;
+    }
+    for (int k = 0; k < CODED_BITS; k++) {
+        out[k / 8] |= (uint8_t)(bits[place] << (k % 8));
+        place += INTERLEAVE;
+        if (place >= CODED_BITS) {
+            place -= CODED_BITS - 1;
+        }
+    }
+    memcpy(data, out, CODED_SIZE);
+}
+
+// The data corrected by the code's syndrome: a data bit is flipped where 3 of the 4 checks that hold it fail (up to
+// 3 or 4 bits in error)
+static void correct(uint8_t data[CODED_SIZE])
+{
+    uint8_t shift = 0;
+    uint8_t syndrome = 0;
+
+    for (int i = 0; i < DATA_SIZE; i++) {
+        uint8_t in = data[i];
+
+        for (int bit = 0; bit < 8; bit++) {
+            int fails = 0;
+
+            shift = (uint8_t)((shift << 1) | ((in >> bit) & 1));
+            uint8_t check = ((shift >> 6) ^ (shift >> 5) ^ (shift >> 2) ^ shift) & 1;
+            syndrome = (uint8_t)((syndrome << 1) | ((check ^ (data[DATA_SIZE + i] >> bit)) & 1));
+            fails = ((syndrome >> 7) & 1) + ((syndrome >> 5) & 1) + ((syndrome >> 2) & 1) + ((syndrome >> 1) & 1);
+            if (fails >= 3) { // the data bit 7 places back
+                int at = (8 * i) + bit - 7;
+
+                if (at >= 0) {
+                    data[at / 8] ^= (uint8_t)(1 << (at % 8));
+                }
+                syndrome ^= 0xA6;
+            }
+        }
+    }
+}
+
+bool mdc1200_decode(const uint8_t coded[MDC1200_CODED_SIZE], mdc1200_packet_t *packet)
+{
+    uint8_t data[CODED_SIZE];
+
+    undifferential(coded, data, CODED_SIZE);
+    deinterleave(data);
+    correct(data);
+    if (crc16(&CRC16_MDC1200, data, 4) != (uint16_t)(data[4] | (data[5] << 8))) {
+        return false;
+    }
+    packet->op = data[0];
+    packet->arg = data[1];
+    packet->unit_id = (uint16_t)((data[2] << 8) | data[3]);
+    return true;
 }

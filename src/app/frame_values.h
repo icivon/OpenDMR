@@ -41,15 +41,21 @@
 #include "m17_radio.h"
 #include "ysf_radio.h"
 #include "dstar_radio.h"
+#include "mdc_rx.h"
+#include "tetra_radio.h"
 
 int frame_signal_dbm(void); // radio_signal_dbm()
 bool frame_receiving(void); // radio_is_receiving()
+uint16_t frame_heard_tone(void); // heard_tone()
 bool frame_dmr_call(dmr_call_t *out);
 bool frame_p25_call(p25_call_t *out);
 bool frame_nxdn_call(nxdn_call_t *out);
 bool frame_m17_call(m17_call_t *out);
 bool frame_ysf_call(ysf_call_t *out);
 bool frame_dstar_call(dstar_call_t *out);
+bool frame_mdc_call(mdc_rx_call_t *out); // an MDC1200 caller on FM (#472)
+bool frame_dtmf(mdc_rx_dtmf_t *out);      // DTMF symbols received on FM
+bool frame_tetra_cell(tetra_result_t *out); // the TETRA cell followed (tetra_radio_cell())
 // Seconds since the call shown was found (by one of the above, after none): the call panel's time
 uint32_t frame_call_seconds(void);
 

@@ -58,6 +58,7 @@
 #define BANNER_DIM    0x6E6E73
 #define BANNER_BLUE   0x0A84FF
 #define BANNER_SHADOW_ALPHA 5
+#define BANNER_MARK_W 14 // the menu key's mark: three bars, as on the hint bar
 
 bool widgets_classic(void)
 {
@@ -108,7 +109,7 @@ static void map_pin(int32_t cx, int32_t cy)
     paint_round_rect(cx - 3, cy - 6, 6, 6, 3, paint_rgb(BANNER_BLUE), FB_ALPHA_OPAQUE);
 }
 
-void card_banner_draw(const char *title, const char *right, const char *line)
+void card_banner_draw(const char *title, const char *right, const char *line, bool menu)
 {
     const font_t *title_font = &font_roboto17_bold;
     const font_t *right_font = &font_roboto17;
@@ -139,9 +140,19 @@ void card_banner_draw(const char *title, const char *right, const char *line)
     }
     font_draw_text(text_x, y, fit(title, title_font, text_w - right_w, cut, sizeof(cut)), title_font, FONT_ALIGN_LEFT,
                    paint_rgb(BANNER_INK));
+    y += title_font->line_height + 2;
+    if (menu) {
+        int32_t cy = y + (line_font->line_height / 2);
+
+        for (int32_t i = -1; i <= 1; i++) {
+            paint_round_rect(text_x + text_w - BANNER_MARK_W, cy - 1 + (i * 4), BANNER_MARK_W, 2, 0,
+                             paint_rgb(BANNER_DIM), FB_ALPHA_OPAQUE);
+        }
+        text_w -= BANNER_MARK_W + BANNER_GAP;
+    }
     if (line && line[0]) {
-        font_draw_text(text_x, y + title_font->line_height + 2, fit(line, line_font, text_w, cut, sizeof(cut)),
-                       line_font, FONT_ALIGN_LEFT, paint_rgb(BANNER_DIM));
+        font_draw_text(text_x, y, fit(line, line_font, text_w, cut, sizeof(cut)), line_font, FONT_ALIGN_LEFT,
+                       paint_rgb(BANNER_DIM));
     }
 }
 
@@ -277,22 +288,17 @@ static void draw_mark(int32_t x, int32_t y, int32_t w, bool up, uint16_t colour)
 #define SCAN_RIGHT     (FB_WIDTH - WIDGET_SAFE - 8)
 #define SCAN_RIGHT_GAP 8 // at least between the right text and what is left of it
 
-void scan_card_draw(int32_t y, int32_t h, const scan_card_t *card)
+static void scan_text(int32_t x, int32_t y, int32_t h, const scan_card_t *card)
 {
     const font_t *title_font = &font_roboto17_bold;
     const font_t *hint_font = &font_roboto14;
     uint16_t colour = theme_colour(card->colour);
-    int32_t x = WIDGET_SAFE + CARD_EDGE + 8;
     bool two_lines = (h >= 40) && card->hint;
     int32_t title_y = two_lines ? (y + 4) : (y + ((h - title_font->line_height) / 2));
     int32_t hint_y = title_y + title_font->line_height + 1;
     int32_t hint_x = x + (2 * SCAN_MARK) + 9;
     int32_t title_end = x + font_text_width(title_font, card->title);
 
-    if (!fb_window_rows(y, y + h)) {
-        return;
-    }
-    card_draw(y, y + h, CARD_RADIUS, true, colour);
     font_draw_text(x, title_y, card->title, title_font, FONT_ALIGN_LEFT, colour);
     if (card->arrow != 0) {
         draw_mark(title_end + 6, title_y + ((title_font->line_height - SCAN_MARK) / 2), SCAN_MARK + 2,
@@ -323,6 +329,21 @@ void scan_card_draw(int32_t y, int32_t h, const scan_card_t *card)
         int32_t w = ((SCAN_RIGHT - x) * card->bar) / 1000;
 
         draw_fill_rect(x, y + h - 4, w, 2, card->colour);
+    }
+}
+
+void scan_card_draw(int32_t y, int32_t h, const scan_card_t *card)
+{
+    if (fb_window_rows(y, y + h)) {
+        card_draw(y, y + h, CARD_RADIUS, true, theme_colour(card->colour));
+        scan_text(WIDGET_SAFE + CARD_EDGE + 8, y, h, card);
+    }
+}
+
+void scan_plain_draw(int32_t y, int32_t h, const scan_card_t *card)
+{
+    if (fb_window_rows(y, y + h)) {
+        scan_text(WIDGET_SAFE, y, h, card);
     }
 }
 
@@ -486,7 +507,7 @@ static uint32_t tile_rgb(icons_id_t icon)
         [ICONS_SOUND] = 0xE0A800,       [ICONS_LANGUAGE] = 0x2D9CDB, [ICONS_WRENCH] = 0x6C7A89,
         [ICONS_THEME] = 0xBB6BD9,       [ICONS_FM_RADIO] = 0xEB5757, [ICONS_STEREO] = 0xEB5757,
         [ICONS_LOCK] = 0x828282,        [ICONS_MAIL] = 0x2BA3D9,     [ICONS_SQUELCH] = 0x828282,
-        [ICONS_APRS] = 0x2F80ED,
+        [ICONS_APRS] = 0x2F80ED,        [ICONS_IMAGE] = 0x27AE60,
     };
 
     return rgb[icon];
@@ -575,6 +596,22 @@ int32_t switch_draw(int32_t right, int32_t y, bool on)
     paint_round_rect(x, y, SWITCH_WIDTH, SWITCH_HEIGHT, SWITCH_HEIGHT / 2,
                      theme_colour(on ? THEME_COLOUR_RX : THEME_COLOUR_TEXT_DIM), FB_ALPHA_OPAQUE);
     paint_round_rect(kx, y + 2, SWITCH_KNOB, SWITCH_KNOB, SWITCH_KNOB / 2, paint_rgb(0xFFFFFF), FB_ALPHA_OPAQUE);
+    return x;
+}
+
+int32_t checkbox_draw(int32_t right, int32_t y, bool checked, theme_colour_t colour)
+{
+    int32_t x = right - CHECKBOX_SIZE;
+
+    draw_fill_rect(x, y, CHECKBOX_SIZE, 2, colour);
+    draw_fill_rect(x, y + CHECKBOX_SIZE - 2, CHECKBOX_SIZE, 2, colour);
+    draw_fill_rect(x, y, 2, CHECKBOX_SIZE, colour);
+    draw_fill_rect(right - 2, y, 2, CHECKBOX_SIZE, colour);
+    if (checked) { // the tick: down to its corner, then up, 3 px thick
+        for (int i = 0; i < 10; i++) {
+            draw_fill_rect(x + 4 + i, y + 7 + ((i < 3) ? i : (6 - i)), 1, 3, colour);
+        }
+    }
     return x;
 }
 

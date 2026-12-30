@@ -1,4 +1,4 @@
-/* PC test of src/services/nxdn_core.c on the radio's FM recordings: raw 16-bit little-endian 8 kHz samples (from
+/* PC test of src/services/nxdn_core.c on the radio's FM recordings: raw 16-bit little-endian 19.2 kHz samples (from
    the .af.npy files, nxdn/c/run.py) in blocks of 256 as the radio gives them; per frame the LICH, SACCH, VCH.
    NXDN96=1 in the environment: the recordings are NXDN96 (4800 symbols/s). */
 #include <stdio.h>
@@ -8,7 +8,7 @@
 #include "nxdn_core.h"
 
 static const uint8_t TONE[9] = {0xce, 0xa8, 0xfe, 0x83, 0xac, 0xc4, 0x58, 0x20, 0x0a}; // the 1031 Hz test vector
-static int frames, lich_ok, sacch_ok, vch_n, vch_tone, facch_ok, messages;
+static int frames, lich_ok, sacch_ok, vch_n, vch_tone, facch_ok, messages, cac_ok, cac_ran;
 static nxdn_sacch_super super;
 static int verbose;
 
@@ -18,6 +18,10 @@ static void on_frame(void *ctx, const nxdn_frame_t *f)
     frames++;
     lich_ok += f->lich_ok;
     sacch_ok += f->sacch_ok;
+    cac_ok += f->cac_ok;
+    if (f->cac_ok) {
+        cac_ran = f->sacch_sr & 0x3F;
+    }
     static FILE *vch_out;
     if (!vch_out && getenv("NXDN_VCH_OUT")) {
         vch_out = fopen(getenv("NXDN_VCH_OUT"), "ab");
@@ -99,14 +103,15 @@ int main(int argc, char **argv)
         fclose(fp);
         static nxdn_rx rx;
         nxdn_rx_init(&rx, on_frame, NULL, getenv("NXDN96") && atoi(getenv("NXDN96")));
-        frames = lich_ok = sacch_ok = vch_n = vch_tone = facch_ok = messages = 0;
+        frames = lich_ok = sacch_ok = vch_n = vch_tone = facch_ok = messages = cac_ok = 0;
+        cac_ran = -1;
         memset(&super, 0, sizeof(super));
         for (int i = 0; i < n; i += 256) {
             nxdn_rx_samples(&rx, &buf[i], (n - i) < 256 ? (n - i) : 256);
         }
         printf("%s: %d samples, frames %d, LICH ok %d, SACCH ok %d, VCH %d (1031 Hz %d), FACCH1 ok %d, SACCH messages %d,"
-               " hunts %u, lost %u, next t0 %.2f, period %.4f\n", argv[a], n, frames, lich_ok, sacch_ok, vch_n, vch_tone, facch_ok, messages,
-               rx.hunts, rx.lost_sync, rx.t0 / 4096.0, rx.period / 4096.0);
+               " hunts %u, lost %u, next t0 %.2f, period %.4f, CAC ok %d RAN %d\n", argv[a], n, frames, lich_ok, sacch_ok, vch_n, vch_tone, facch_ok, messages,
+               rx.hunts, rx.lost_sync, rx.t0 / 4096.0, rx.period / 4096.0, cac_ok, cac_ran);
     }
     return 0;
 }

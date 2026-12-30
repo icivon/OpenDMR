@@ -228,9 +228,11 @@ static void dmr_burst_rx(uint32_t frequency)
     trx_spi_write(0x3F, 0x0000);
 }
 
-static void dmr_af(bool on)
+// The audio out as in DMR: with the FD6818's 0x6140 no TETRA cell was found, with this one (left by the FM broadcast
+// radio) it was (#743)
+static void wide_baseband(bool on)
 {
-    trx_spi_write(REG_AF, on ? AF_DMR : AF_MUTED);
+    fd68xx_wide_baseband(on, AF_DMR);
 }
 
 // Two words by the receive tone: CTCSS, else (DCS or none) the power on 0x2F
@@ -253,6 +255,12 @@ static void set_tx_tone(uint16_t tone)
     fd68xx_set_tx_tone(tone);
 }
 
+// FM's gain (AGC_3) has the LNA one step down, 2 dB by the BK4819 manual (not measured on this chip)
+static int8_t am_gain_step(void)
+{
+    return fd68xx_am_gain_step(2);
+}
+
 trx_driver_t trx_fd6818b = {
     .name = "FD6818B",
     .id = 0x4829,
@@ -270,13 +278,15 @@ trx_driver_t trx_fd6818b = {
     .set_demod = set_demod,
     .set_bandwidth = fd68xx_set_bandwidth,
     .am_gain_reset = fd68xx_am_gain_reset,
-    .am_gain_step = fd68xx_am_gain_step,
+    .am_gain_step = am_gain_step,
+    .am_wide = fd68xx_am_wide,
 
     .idle = fd68xx_idle,
     .set_band = set_band,
     .set_frequency = fd68xx_set_frequency,
     .rx_on = rx_on,
     .tune = fd68xx_tune, // CONTROL_STEP only from idle (control_on()); tune doesn't go through idle
+    .tune_tx = fd68xx_tune_tx, // not measured on the FD6818B
     .transmit_prepare = transmit_prepare,
     .tx_on = tx_on,
     .set_mic_gain = set_mic_gain,
@@ -284,7 +294,7 @@ trx_driver_t trx_fd6818b = {
 
     .dmr_burst_tx = dmr_burst_tx,
     .dmr_burst_rx = dmr_burst_rx,
-    .dmr_af = dmr_af,
+    .dmr_af = fd68xx_dmr_af,
 
     .tx_tone = fd68xx_tx_tone,
     .tx_tone_end = fd68xx_tx_tone_end,
@@ -294,6 +304,7 @@ trx_driver_t trx_fd6818b = {
     .tx_fsk = fd68xx_tx_fsk,
     .tx_baseband = fd68xx_tx_baseband,
     .ssb_baseband = fd68xx_ssb_baseband,
+    .wide_baseband = wide_baseband,
     .rf_gain = fd68xx_rf_gain,
 
     .af_out = fd68xx_af_out,
@@ -301,4 +312,11 @@ trx_driver_t trx_fd6818b = {
     .set_rx_tone = set_rx_tone,
     .set_tx_tone = set_tx_tone,
     .rx_tone_detected = fd68xx_rx_tone_detected,
+    .fsk_rx = fd68xx_fsk_rx,
+    .fsk_rx_poll = fd68xx_fsk_rx_poll,
+
+    .freq_count = fd68xx_freq_count,
+    .freq_count_read = fd68xx_freq_count_read,
+    .css_scan = fd68xx_css_scan,
+    .css_scan_read = fd68xx_css_scan_read,
 };

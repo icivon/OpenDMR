@@ -245,7 +245,7 @@ __START:
 #ifdef CONFIG_RUN_IN_FLASH
 	lrw      r7, __sdata
 	lrw      r6, __erodata_in_ram
-	lrw      r5, __etext
+	lrw      r5, __data_load
 	cmphs    r7, r6
 	bt       .Lcopy_data_end
 
@@ -261,7 +261,7 @@ __START:
 
 
     /*
-     * Copy text_in_ram  section from it's LMA (__etext) .
+     * Copy text_in_ram  section from its LMA (__text_in_ram_load).
      * NOTE: _end_rodata and _start_data must align 4
      */
 

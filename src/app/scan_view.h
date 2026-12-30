@@ -98,6 +98,8 @@ typedef struct {
     int threshold;    // dBm, a line across the bars; 0: none (scan_threshold())
     int dbm;          // the signal there now (radio_signal_dbm())
     void (*hit_name)(uint32_t value, char *out, size_t size); // a channel's; NULL: the frequency
+    // The scan identifies the signals (scan_ident.h): the recent ones are its, what each is; NULL: the hits
+    bool (*identified)(int row, uint32_t *frequency, char *what, size_t size, int *dbm);
 } scan_view_page_t;
 
 // The page between the header line and the bottom bar (the screen draws the status bar and the bottom bar: its keys)

@@ -253,10 +253,15 @@ static bool fich_get(const uint8_t *frame, ysf_fich_t *f, uint8_t *metric)
 
 /* ---- DCH ---- */
 
+#define DCH_LONG 2 // dch_put() / dch_get()'s second: the VW sub-header's CSD3, its 360 coded bits in one piece
+
 // frame bit of coded bit k of a DCH: V/D mode 2's (n 10) in 40-bit pieces at payload bit 144 j; the 20-byte ones in
-// 72-bit pieces at 144 j (DCH-1, V/D mode 1's) or 144 j + 72 (second: DCH-2)
+// 72-bit pieces at 144 j (DCH-1, V/D mode 1's) or 144 j + 72 (second: DCH-2), or from payload bit 0 on (DCH_LONG)
 static int dch_bit_pos(int n, int second, int k)
 {
+    if (second == DCH_LONG) {
+        return 240 + k;
+    }
     int len = (n == 10) ? 40 : 72;
     return 240 + 144 * (k / len) + (second ? 72 : 0) + (k % len);
 }
@@ -372,6 +377,33 @@ static int vd2_voice_get(const uint8_t *frame, int j, uint8_t d49[49])
     return errs;
 }
 
+/* ---- VW (Voice FR) voice ----
+   Each 144-bit voice channel is a P25 Phase 1 IMBE frame with P25's FEC, scrambling and interleave (ysf/facts.md 4.5):
+   FEC bit i (imbe.h's order: c0 .. c7, each high bit first) is the channel's bit VW_IL[i]. */
+static const uint8_t VW_IL[144] = {
+    0, 7,  12, 19, 24, 31, 36, 43, 48, 55, 60, 67, 72, 79, 84, 91, 96,  103, 108, 115, 120, 127, 132, 139,
+    1, 6,  13, 18, 25, 30, 37, 42, 49, 54, 61, 66, 73, 78, 85, 90, 97,  102, 109, 114, 121, 126, 133, 138,
+    2, 9,  14, 21, 26, 33, 38, 45, 50, 57, 62, 69, 74, 81, 86, 93, 98,  105, 110, 117, 122, 129, 134, 141,
+    3, 8,  15, 20, 27, 32, 39, 44, 51, 56, 63, 68, 75, 80, 87, 92, 99,  104, 111, 116, 123, 128, 135, 140,
+    4, 11, 16, 23, 28, 35, 40, 47, 52, 59, 64, 71, 76, 83, 88, 95, 100, 107, 112, 119, 124, 131, 136, 143,
+    5, 10, 17, 22, 29, 34, 41, 46, 53, 58, 65, 70, 77, 82, 89, 94, 101, 106, 113, 118, 125, 130, 137, 142,
+};
+
+static void vw_voice_get(const uint8_t *frame, int j, uint8_t out18[18])
+{
+    memset(out18, 0, 18);
+    for (int i = 0; i < 144; i++) {
+        out18[i >> 3] |= (uint8_t)(get_bit(frame, 240 + 144 * j + VW_IL[i]) << (7 - (i & 7)));
+    }
+}
+
+static void vw_voice_put(const uint8_t in18[18], uint8_t *frame, int j)
+{
+    for (int i = 0; i < 144; i++) {
+        put_bit(frame, 240 + 144 * j + VW_IL[i], (in18[i >> 3] >> (7 - (i & 7))) & 1);
+    }
+}
+
 /* ---- receive ---- */
 
 static int sync_wrong(uint64_t sh)
@@ -394,6 +426,7 @@ void ysf_rx_reset(ysf_rx *r)
     r->locked = false;
     r->discard = false;
     r->vd = false;
+    r->vw = false;
     r->pos = 0;
     r->since = 0;
     r->misses = 0;
@@ -406,11 +439,12 @@ static void start_frame(ysf_rx *r)
     }
     r->pos = YSF_SYNC_DIBITS;
     r->vd = false;
+    r->vw = false;
     r->discard = false;
 }
 
-// FICH_END: the FICH is in (dibits 0 .. 119); voice segment j of a V/D frame is in at VOICE_END(j) (its bits end at
-// 240 + 144 j + 143, in V/D mode 1 and 2 alike)
+// FICH_END: the FICH is in (dibits 0 .. 119); voice segment j of a V/D or VW frame is in at VOICE_END(j) (its bits end
+// at 240 + 144 j + 143, in V/D mode 1 and 2 and VW alike)
 #define FICH_END     120
 #define VOICE_END(j) (192 + 72 * (j))
 
@@ -455,15 +489,23 @@ static ysf_rx_event_t fich_in(ysf_rx *r)
     r->frames++;
     const ysf_fich_t *h = &r->fich;
     r->vd = (h->fi == YSF_FI_CC) && ((h->dt == YSF_DT_VD2) || (h->dt == YSF_DT_VD1));
+    r->vw = (h->fi == YSF_FI_CC) && (h->dt == YSF_DT_VFR);
+    r->vw_sub = r->vw && (h->fn == 0) && (h->ft == 1);
     return YSF_RX_FICH;
 }
 
-// voice segment j in (a V/D frame): decoded into voice[j] at once (not at the frame's end: 60 ms sooner for the first)
+// voice segment j in (a V/D or VW frame): decoded into voice[j] (VW: imbe[j]) at once (not at the frame's end: 60 ms
+// sooner for the first)
 static ysf_rx_event_t voice_in(ysf_rx *r, int j)
 {
     const uint8_t *f = r->dib;
     uint8_t d49[49];
-    if (r->fich.dt == YSF_DT_VD2) {
+    if (r->vw) {
+        if (r->vw_sub && (j < 3)) { // CSD3 there
+            return YSF_RX_NONE;
+        }
+        vw_voice_get(f, j, r->imbe[j]);
+    } else if (r->fich.dt == YSF_DT_VD2) {
         r->voice_err[j] = (uint8_t)vd2_voice_get(f, j, d49);
         r->rep_err += r->voice_err[j];
         r->rep_bits += 27;
@@ -493,7 +535,7 @@ static ysf_rx_event_t frame_in(ysf_rx *r)
         r->discard = false;
         return YSF_RX_NONE;
     }
-    if (r->vd) { // its last voice segment ends with the frame: decoded here, given with YSF_RX_FRAME
+    if (r->vd || r->vw) { // its last voice segment ends with the frame: decoded here, given with YSF_RX_FRAME
         voice_in(r, 4);
     }
     if ((h->fi == YSF_FI_HC) || (h->fi == YSF_FI_TC) || (h->dt == YSF_DT_DFR)) {
@@ -506,6 +548,10 @@ static ysf_rx_event_t frame_in(ysf_rx *r)
         int n = (h->dt == YSF_DT_VD2) ? 10 : 20;
         r->dch_n = 1;
         r->dch_ok[0] = dch_get(f, n, 0, r->dch[0]);
+        r->dch_bad += !r->dch_ok[0];
+    } else if (r->vw_sub) {
+        r->dch_n = 1;
+        r->dch_ok[0] = dch_get(f, 20, DCH_LONG, r->dch[0]);
         r->dch_bad += !r->dch_ok[0];
     }
     return YSF_RX_FRAME;
@@ -525,7 +571,7 @@ ysf_rx_event_t ysf_rx_dibit(ysf_rx *r, uint8_t dibit)
         if (r->pos == FICH_END) {
             return fich_in(r);
         }
-        if (r->vd && (r->pos >= VOICE_END(0)) && (((r->pos - VOICE_END(0)) % 72) == 0)) { // segments 0 .. 3
+        if ((r->vd || r->vw) && (r->pos >= VOICE_END(0)) && (((r->pos - VOICE_END(0)) % 72) == 0)) { // segments 0 .. 3
             return voice_in(r, (r->pos - VOICE_END(0)) / 72);
         }
         return YSF_RX_NONE;
@@ -600,6 +646,29 @@ void ysf_tx_vd2(const ysf_fich_t *f, const uint8_t dch[10], const uint8_t voice[
         ambe_decode_frame(voice[j], d49);
         vd2_voice_put(d49, out, j);
     }
+}
+
+void ysf_tx_vw(const ysf_fich_t *f, const uint8_t csd3[20], const uint8_t imbe[5][18], uint8_t out[YSF_FRAME_DIBITS])
+{
+    ysf_fich_t h = *f;
+    h.fi = YSF_FI_CC;
+    h.dt = YSF_DT_VFR;
+    memset(out, 0, YSF_FRAME_DIBITS);
+    put_sync(out);
+    fich_put(&h, out);
+    bool sub = (h.fn == 0) && (h.ft == 1);
+    if (sub) {
+        dch_put(csd3, 20, DCH_LONG, out); // payload bits 0 .. 359; 360 .. 431 reserved (0)
+    }
+    for (int j = sub ? 3 : 0; j < 5; j++) {
+        vw_voice_put(imbe[j], out, j);
+    }
+}
+
+void ysf_vw_csd3(const char *radio_id, uint8_t out[20])
+{
+    pad(out, NULL, 15);
+    pad(out + 15, radio_id, 5);
 }
 
 /* ---- V/D mode 2 DTMF ----

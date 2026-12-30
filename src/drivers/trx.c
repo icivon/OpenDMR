@@ -36,6 +36,7 @@
 #include "hw.h"
 #include "trx_spi.h"
 #include "trx_driver.h"
+#include "codeplug.h"
 
 #define LOCK_CHECK_FREQUENCY 14500000 // 145 MHz (10 Hz units): in band on every DM-32
 #define LOCK_CHECK_MS        80
@@ -54,19 +55,20 @@ static bool drv_known;    // the chip's ID was one of drivers[]
 static bool locked_at_start;
 static uint16_t start_id, start_if;
 static bool dmr = false;  // the DMR settings are in (the bandwidth)
+static bool dmr_narrow;   // ... for a narrow mode
 static trx_demod_t demod = TRX_DEMOD_FM;
 
-// Digital: DMR's, or 25 kHz's when wide (NXDN96 receive, radio_rx.c: its +-2400 Hz 4FSK through DMR's 12.5 kHz mode
+// Digital: its own, or 25 kHz's when wide (NXDN96 receive, radio_rx.c: its +-2400 Hz 4FSK through DMR's 12.5 kHz mode
 // came out with 4 % of the symbols wrong, through 25 kHz's none, 2026-12-10)
 static trx_bandwidth_t bandwidth(bool wide)
 {
     if (dmr) {
-        return wide ? TRX_BANDWIDTH_25 : TRX_BANDWIDTH_DMR;
+        return wide ? TRX_BANDWIDTH_25 : (dmr_narrow ? TRX_BANDWIDTH_DIGITAL_NARROW : TRX_BANDWIDTH_DIGITAL);
     }
     if (demod == TRX_DEMOD_SSB) {
         return TRX_BANDWIDTH_6_25;
     }
-    return (wide && (demod == TRX_DEMOD_FM)) ? TRX_BANDWIDTH_25 : TRX_BANDWIDTH_12_5;
+    return wide ? TRX_BANDWIDTH_25 : TRX_BANDWIDTH_12_5;
 }
 
 /* Power on */
@@ -179,7 +181,12 @@ void trx_am_gain_reset(void)
     drv->am_gain_reset();
 }
 
-uint8_t trx_am_gain_step(void)
+void trx_am_wide(void)
+{
+    drv->am_wide();
+}
+
+int8_t trx_am_gain_step(void)
 {
     return drv->am_gain_step();
 }
@@ -187,10 +194,11 @@ uint8_t trx_am_gain_step(void)
 // The demodulator as FM first (as after the power on): SSB left the IF (0x3D) at 0, which the DMR settings don't
 // write; so (with the AFC off, as it was in SSB then), a weak (-116 dBm) transmission's first DMR burst (a direct
 // call's only voice LC header) was never received, after any visit to USB / LSB until a restart (2026-11-21)
-void trx_set_dmr(void)
+void trx_set_dmr(bool narrow)
 {
     trx_set_demod(TRX_DEMOD_FM);
     dmr = true;
+    dmr_narrow = narrow;
     drv->dmr_settings();
 }
 
@@ -225,6 +233,13 @@ void trx_set_frequency(uint32_t frequency, bool wide)
 void trx_tune(uint32_t frequency)
 {
     drv->tune(corrected(frequency));
+}
+
+void trx_tune_tx(uint32_t frequency)
+{
+    if (drv->tune_tx != NULL) {
+        drv->tune_tx(corrected(frequency));
+    }
 }
 
 void trx_receive(bool wide)
@@ -322,6 +337,11 @@ void trx_ssb_baseband(void)
     drv->ssb_baseband();
 }
 
+void trx_wide_baseband(bool on)
+{
+    drv->wide_baseband(on);
+}
+
 void trx_rf_gain(uint16_t gains)
 {
     drv->rf_gain(gains);
@@ -352,4 +372,43 @@ void trx_set_tx_tone(uint16_t tone)
 bool trx_rx_tone_detected(uint16_t tone)
 {
     return drv->rx_tone_detected(tone);
+}
+
+bool trx_has_freq_count(void)
+{
+    return drv->freq_count != NULL;
+}
+
+void trx_freq_count(bool on)
+{
+    if (drv->freq_count != NULL) {
+        drv->freq_count(on);
+    }
+}
+
+bool trx_freq_count_read(uint32_t *frequency)
+{
+    return (drv->freq_count_read != NULL) && drv->freq_count_read(frequency);
+}
+
+void trx_css_scan(bool on)
+{
+    if (drv->css_scan != NULL) {
+        drv->css_scan(on);
+    }
+}
+
+uint16_t trx_css_scan_read(void)
+{
+    return (drv->css_scan_read != NULL) ? drv->css_scan_read() : CODEPLUG_CSS_NONE;
+}
+
+void trx_fsk_rx(const uint8_t sync[4], uint8_t length, bool on)
+{
+    drv->fsk_rx(sync, length, on);
+}
+
+bool trx_fsk_rx_poll(uint8_t *data, uint8_t length)
+{
+    return drv->fsk_rx_poll(data, length);
 }

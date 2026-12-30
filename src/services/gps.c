@@ -55,6 +55,9 @@
 #include "cable_link.h"
 #include "ui.h"
 #include "gps.h"
+#include "extra_options.h"
+
+static void position_moved(void);
 
 #define PIN_GPS_POWER     BOARD_PIN_GPS_POWER // SEL_GPS_Pin, low = on
 #define GPS_BAUD          9600
@@ -70,7 +73,7 @@
 #define LOCATION_MOVE      100 // 1/100000 degree (about 100 m): the settings follow a move this large
 
 static StaticTask_t task_tcb;
-static StackType_t task_stack[512];
+static StackType_t task_stack[256]; // 1 KB: 380 bytes used at most
 static TaskHandle_t task = NULL;
 
 // Lines from the interrupt: written at write_line, the task reads the ones before it
@@ -263,11 +266,13 @@ static void parse_rmc(char *f[], int n)
         parsed.fix_3d = false;
         parsed.has_position = false;
         parsed.has_speed = false;
+        parsed.has_course = false;
         return;
     }
     parsed.speed_ckn = f[7][0] ? nmea_hundredths(f[7]) : 0;
     parsed.course_cdeg = (uint16_t)(f[8][0] ? (nmea_hundredths(f[8]) % 36000) : 0);
     parsed.has_speed = (f[7][0] != 0);
+    parsed.has_course = (f[8][0] != 0);
     if (f[3][0] && f[5][0]) {
         int32_t lat = nmea_degrees(f[3]) * ((f[4][0] == 'S') ? -1 : 1);
         int32_t lon = nmea_degrees(f[5]) * ((f[6][0] == 'W') ? -1 : 1);
@@ -383,7 +388,28 @@ static void gps_task(void *arg)
 
                 ui_post(&ev);
             }
+            position_moved();
         }
+    }
+}
+
+// The own position shown in seconds of arc (own_position_draw(), #681): a UI event when it moves one, while shown
+static void position_moved(void)
+{
+    static int32_t shown_latitude, shown_longitude; // seconds of arc
+    int32_t latitude, longitude;
+
+    if (!extra_option(EXTRA_OPTION_OWN_POSITION) || !data.fix || !data.has_position) {
+        return;
+    }
+    latitude = ((data.latitude * 36) + ((data.latitude < 0) ? -50 : 50)) / 100; // 1/10000 degree -> seconds
+    longitude = ((data.longitude * 36) + ((data.longitude < 0) ? -50 : 50)) / 100;
+    if ((latitude != shown_latitude) || (longitude != shown_longitude)) {
+        ui_event_t ev = {.type = UI_EVENT_DATA, .what = UI_DATA_POSITION};
+
+        shown_latitude = latitude;
+        shown_longitude = longitude;
+        ui_post(&ev);
     }
 }
 

@@ -50,10 +50,15 @@
 #include "afrx.h"
 #include "systime.h"
 #include "aprs_radio.h"
+#include "sstv_rx.h"
 #include "p25_phy.h"
 #include "vocoder.h"
 #include "voice_play.h"
 #include "extra_options.h"
+#include "tone_control.h"
+#include "dtmf_demod.h"
+#include "radio.h"
+#include "tones.h"
 
 #define OVERLAY_BSS __attribute__((section(".aprs_bss"))) // the overlay RAM (ckcpu.ld .aprs_rx), not zeroed
 
@@ -66,6 +71,22 @@ volatile uint16_t aprs_radio_heard_len[APRS_RADIO_HEARD];
 volatile uint32_t aprs_radio_heard_n;
 
 static aprs_demod demod OVERLAY_BSS;
+static dtmf_demod_t dtmf OVERLAY_BSS;
+// The alarm tone and the SAME messages (#800)
+#define SAME_QUEUE 2
+static same_demod_t same OVERLAY_BSS;
+static tone_detect_t alarm_tone OVERLAY_BSS;
+static struct {
+    same_message_t message;
+    int dbm;
+} same_queue[SAME_QUEUE] OVERLAY_BSS;
+static volatile uint8_t same_put, same_got;
+static uint16_t alarm_wanted; // TONES_ALARM_x, 0: none
+volatile aprs_radio_same_stats_t aprs_radio_same_stats;
+// The DTMF symbols found, until the radio task takes them (aprs_radio_dtmf()); when full the new ones are lost
+#define DTMF_QUEUE 8
+static volatile char dtmf_queue[DTMF_QUEUE];
+static volatile uint8_t dtmf_put, dtmf_got;
 
 #define FRAME      32 // samples a playback frame: 4 ms
 #define PCM_FRAMES 40
@@ -114,6 +135,9 @@ static const int16_t TW_SIN[NR_N / 2] = {
     -23170, -20787, -18204, -15446, -12539, -9512, -6393, -3212};
 
 static int16_t pcm[PCM_FRAMES * FRAME] OVERLAY_BSS;
+static volatile bool decode; // the APRS frames looked for (an APRS channel, asked), not only FM played (#580)
+static bool nr_on;           // the played FM's noise reduced (the option, at the start)
+
 static struct {
     int16_t in[NR_N];         // the last frame's second half, then the next hop's samples
     uint16_t fill;            // samples of the next hop so far
@@ -371,6 +395,12 @@ static void reduce(void)
 
 static void play(const int16_t *x, int n)
 {
+    if (!nr_on) { // played for the bass and treble only (voice_play.c applies them): as recorded
+        for (int i = 0; i < n; i++) {
+            play_sample(x[i]);
+        }
+        return;
+    }
     for (int i = 0; i < n; i++) {
         pl.in[NR_HOP + pl.fill++] = x[i];
         if (pl.fill == NR_HOP) {
@@ -389,17 +419,67 @@ static void heard(void *ctx, const uint8_t *frame, int length)
     aprs_radio_heard_n++;
 }
 
+static void dtmf_found(char symbol)
+{
+    if ((uint8_t)(dtmf_put - dtmf_got) < DTMF_QUEUE) {
+        dtmf_queue[dtmf_put % DTMF_QUEUE] = symbol;
+        dtmf_put++;
+    }
+}
+
+bool aprs_radio_dtmf(char *symbol)
+{
+    if (dtmf_got == dtmf_put) {
+        return false;
+    }
+    *symbol = dtmf_queue[dtmf_got % DTMF_QUEUE];
+    dtmf_got++;
+    return true;
+}
+
+static void same_heard(const same_message_t *m)
+{
+    aprs_radio_same_stats.headers++;
+    if ((uint8_t)(same_put - same_got) < SAME_QUEUE) {
+        same_queue[same_put % SAME_QUEUE].message = *m;
+        same_queue[same_put % SAME_QUEUE].dbm = radio_signal_dbm();
+        same_put++;
+    }
+}
+
+static void same_ended(void)
+{
+    aprs_radio_same_stats.ends++;
+}
+
 static void rx_init(void)
 {
+    same_demod_init(&same, same_heard, same_ended);
+    tone_detect_init(&alarm_tone, (alarm_wanted == TONES_ALARM_1750) ? 1750 : 1050);
+    same_got = same_put;
+    dtmf_demod_init(&dtmf, dtmf_found);
     aprs_demod_init(&demod, heard, NULL);
     aprs_radio_heard_n = 0;
     play_init();
+    sstv_rx_start();
 }
 
 static void samples(int16_t *x, int n)
 {
-    aprs_demod_samples(&demod, x, n);
-    aprs_radio_stats.crc_errors = demod.crc_errors;
+    if (decode) {
+        aprs_demod_samples(&demod, x, n);
+        aprs_radio_stats.crc_errors = demod.crc_errors;
+    }
+    if (extra_options_dtmf_rx()) {
+        dtmf_demod_samples(&dtmf, x, n);
+    }
+    if (alarm_wanted != 0) {
+        tone_detect_samples(&alarm_tone, x, n);
+    }
+    if (alarm_wanted == TONES_ALARM_1050) {
+        same_demod_samples(&same, x, n);
+    }
+    sstv_rx_samples(x, n);
     if (aprs_radio_tap_arm == 1) { // armed: from these samples on
         aprs_radio_tap_n = 0;
         aprs_radio_tap_arm = 2;
@@ -420,12 +500,19 @@ static void samples(int16_t *x, int n)
     }
 }
 
+// the recording's samples until the task reads them (p25_phy.c afrec_ring(): the 1 ms tick writes)
+#define REC_RING 1024
+static int16_t rec_ring[REC_RING] OVERLAY_BSS;
+
 static const afrx_ops_t ops = {
     .bw = AFREC_BW_FLAT,
     .overlay = OVERLAY_APRS,
-    .read_parts = true, // a few samples every 1 ms: the CPU's current even, its whine in the speaker low (radio_rx.c)
+    .rate = AFREC_8K, // the recording resampled to 8 kHz (p25_phy.c)
+    .ring = rec_ring,
+    .ring_n = REC_RING,
     .rx_init = rx_init,
     .samples = samples,
+    .end_call = sstv_rx_stop, // the task done with the overlay: the images' rest into the flash before it is another's
     .stats = {
         .halves = &aprs_radio_stats.halves,
         .missed = &aprs_radio_stats.missed_halves,
@@ -435,10 +522,19 @@ static const afrx_ops_t ops = {
 
 static bool play_on; // the speaker's FM played from here while running (aprs_radio_start(), aprs_radio_play())
 
-bool aprs_radio_start(bool speaker)
+// The speaker's FM played from here: its noise reduced (the option), or the bass and treble set (#580)
+static bool play_wanted(void)
 {
+    return aprs_radio_denoise_wanted() || tone_control_on();
+}
+
+bool aprs_radio_start(bool speaker, bool frames, uint16_t alarm)
+{
+    alarm_wanted = alarm;
     aprs_radio_tap_arm = 0;
-    play_on = aprs_radio_denoise_wanted();
+    decode = frames;
+    nr_on = aprs_radio_denoise_wanted();
+    play_on = play_wanted();
     if (!afrx_start(&ops)) {
         return false;
     }
@@ -465,14 +561,40 @@ void aprs_radio_play(bool on)
     }
 }
 
+uint32_t aprs_radio_alarm_ms(void)
+{
+    return (afrx_running(&ops) && (alarm_wanted != 0)) ? tone_detect_ms(&alarm_tone) : 0;
+}
+
+bool aprs_radio_same(same_message_t *m, int *dbm)
+{
+    bool ok = false;
+
+    // the copy with the radio task held off: it may stop the receiver, whose RAM is then another's
+    vTaskSuspendAll();
+    if (afrx_running(&ops) && (same_got != same_put)) {
+        *m = same_queue[same_got % SAME_QUEUE].message;
+        *dbm = same_queue[same_got % SAME_QUEUE].dbm;
+        same_got++;
+        ok = true;
+    }
+    (void)xTaskResumeAll();
+    return ok;
+}
+
 bool aprs_radio_denoise_wanted(void)
 {
     return (aprs_radio_denoise != 0) && !extra_option(EXTRA_OPTION_APRS_DENOISE_OFF);
 }
 
+void aprs_radio_decode(bool frames)
+{
+    decode = frames;
+}
+
 bool aprs_radio_denoise_changed(void)
 {
-    return afrx_running(&ops) && (play_on != aprs_radio_denoise_wanted());
+    return afrx_running(&ops) && ((play_on != play_wanted()) || (nr_on != aprs_radio_denoise_wanted()));
 }
 
 bool aprs_radio_playing(void)

@@ -96,10 +96,12 @@ bool fd68xx_synthesizer_locked(void);
 void fd68xx_set_volume(uint8_t rx_volume); // the receive level as the stock firmware (0x300f148: 0x31E0 | level)
 void fd68xx_set_bandwidth(trx_bandwidth_t bandwidth);
 void fd68xx_am_gain_reset(void);   // AM: the gain from the top again (a new frequency)
-uint8_t fd68xx_am_gain_step(void); // AM, every 25 ms: the gain from the RSSI; the dB taken off (0 outside AM)
+void fd68xx_am_wide(void);         // AM: the filters for ACARS's tones, until the next fd68xx_set_demod()
+int8_t fd68xx_am_gain_step(int fm_db); // trx_am_gain_step(); fm_db: how far FM's gain is under 0x13 = 0x03FF
 void fd68xx_idle(void);
 void fd68xx_set_frequency(uint32_t frequency); // the frequency words 0x38 / 0x39 (10 Hz units)
 void fd68xx_tune(uint32_t frequency);          // receiving, a little apart: not through idle (trx_driver.h)
+void fd68xx_tune_tx(uint32_t frequency);       // transmitting FM, the same (measured on the FD6818 2026-12-05)
 void fd68xx_set_mic_gain(uint8_t gain);
 void fd68xx_tx_tone(uint16_t hz1, uint16_t hz2, uint8_t gain);
 void fd68xx_tx_tone_end(void);
@@ -107,12 +109,20 @@ void fd68xx_tx_tone_hz(uint16_t hz);
 void fd68xx_tx_tail(bool dcs, bool phase_shift);
 void fd68xx_tx_tail_end(void);
 void fd68xx_tx_fsk(const uint8_t *data, uint32_t length, bool wide);
+void fd68xx_fsk_rx(const uint8_t sync[4], uint8_t length, bool on);
+bool fd68xx_fsk_rx_poll(uint8_t *data, uint8_t length);
 void fd68xx_tx_baseband(bool on);
 void fd68xx_ssb_baseband(void);
+void fd68xx_dmr_af(bool on);
+void fd68xx_wide_baseband(bool on, uint16_t af_wide);
 void fd68xx_rf_gain(uint16_t gains);
 void fd68xx_af_out(bool on);
 void fd68xx_read_signal(uint8_t *signal, uint8_t *noise);
 void fd68xx_set_tx_tone(uint16_t tone);
 bool fd68xx_rx_tone_detected(uint16_t tone);
+void fd68xx_freq_count(bool on);
+bool fd68xx_freq_count_read(uint32_t *frequency);
+void fd68xx_css_scan(bool on);
+uint16_t fd68xx_css_scan_read(void);
 
 #endif

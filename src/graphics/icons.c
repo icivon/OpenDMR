@@ -234,6 +234,13 @@ static const iconArt_t ICONS[ICONS_COUNT] FLASH_CONST = {
       "  #####    #####    ", "  ##############    ", "   ############     ", "    ##########      ",
       "     ########       ", "      ######        ", "       ####         ", "        ##          ",
       "                    ", "                    "}},
+{// ICONS_IMAGE: a picture (a frame, the sun, a hill)
+     20,
+     {"                    ", "                    ", " ################## ", " #                # ",
+      " #            ##  # ", " #           #### # ", " #            ##  # ", " #     #          # ",
+      " #    ###         # ", " #   #####    #   # ", " #  #######  ###  # ", " # ######### #### # ",
+      " ################## ", " ################## ", "                    ", "                    ",
+      "                    ", "                    "}},
 #if defined(BOARD_DM36)
     {// ICONS_BLUETOOTH: the standard Bluetooth logo (bind rune), for the DM-36's LytLink menu
      20,

@@ -37,6 +37,8 @@
  *     corrected frequencies of one kind (the left key: voice, APRS, other); DOWN toggles the signal view,
  *     * shows the passes of the satellite;
  *   - the passes of the satellite, one at a time (UP / DOWN, LEFT / RIGHT, the rotary); * back to the pass.
+ *   UP opens the SSTV page, on the APRS frequencies the text messages instead (#761: sent, received and acknowledged
+ *     with the satellite's APRS configuration while the pass and its Doppler go on under them);
  *   The right key goes back to the list, from the list out (held: home).
  *
  * Before: the clock and the location must be set (TODO: the main firmware opens the radio information on its location
@@ -44,8 +46,12 @@
  * The pass screen tunes the radio (calculateActiveSatelliteData()): FM 25 kHz on the corrected frequencies of the kind
  * shown, the satellite's CTCSS, the receive frequency set again when it is 500 Hz off (not while an APRS beacon is on
  * its way); the PTT transmits on the transmit frequency of that moment; on the APRS frequencies it sends a beacon
- * instead, with the APRS configuration named as the satellite (#55, as OpenGD77). The knob and LEFT / RIGHT change the squelch, shown a moment. Leaving the screen,
- * the home screen tunes its channel again. Left: the pass alarm (SK2 + left key) and its beeps.
+ * instead, with the APRS configuration named as the satellite (#55, as OpenGD77). The knob and LEFT / RIGHT change the squelch, always shown (#394). Leaving the screen,
+ * the home screen tunes its channel again. No pass alarm (OpenGD77's SK2 + left key and its beeps).
+ * A satellite whose voice frequencies the CPS marked with a digital mode (#388: SO-131's digital voice days): # switches
+ * them between FM and that mode, for now (FM again when a pass is opened), with simplex defaults: DMR colour code 1,
+ * timeslot 1, TG 99, direct mode (the satellite repeats FM, no DMR repeater); P25 NAC 293 to TG 1; YSF DN, DG-ID 0;
+ * D-STAR to CQCQCQ, no repeater. No CTCSS in a digital mode.
  */
 
 #include <stdio.h>
@@ -62,11 +68,18 @@
 #include "gps_screen.h"
 #include "list_screen.h"
 #include "satellite_screen.h"
+#include "sstv_screen.h"
+#include "sms_screen.h"
+#include "sms.h"
 #include "radio.h"
 #include "tx_screen.h"
 #include "aprs.h"
 #include "lock_screen.h"
 #include "systime.h"
+#include "dmr.h"
+#include "p25_radio.h"
+#include "ysf_radio.h"
+#include "dstar_radio.h"
 
 #define PREDICT_MS     10   // a prediction step each, while predicting
 #define PREDICT_BUDGET 100  // positions a step
@@ -94,9 +107,10 @@
 #define SQL_DEFAULT    10   // the main firmware's satellite channel
 #define SQL_MIN        1
 #define SQL_MAX        21
-#define SQL_SHOWN_MS   2000
 #define FLAG4_WIDE     0x02
 #define FLAG4_RX_ONLY  0x04
+#define FLAG1_FORCE_DMO 0x04 // libre_dmr_flag1
+#define DIGITAL_DMR_TG  99   // simplex
 
 #define FILTER_BUDGET    2 // uncached maxima per timer event
 #define SIGNAL_READING_Y 55 // the signal view (DOWN on a pass)
@@ -132,12 +146,15 @@ static entry_t entries[ENTRIES_MAX]; // the list in time order
 static int entry_count;
 static codeplug_channel_t channel;   // the satellite's, tuned on the pass screen
 static bool tuned = false;           // since then the radio is on it (radio_channel()) until the screen is left
-static bool sat_aprs = false;        // an APRS configuration named as the satellite: the APRS receiver on when tuned
+static int sat_aprs = 0;             // the APRS configuration named as the satellite: the APRS receiver on when tuned
+static bool sstv_over = false;       // the SSTV page is over the pass: it follows the Doppler itself, no APRS
+static bool was_in_pass = false;     // the pass shown was going on at the last look
 static codeplug_aprs_config_t sat_config; // that configuration (read only to find it; not on the UI task's stack)
 static uint8_t sql = SQL_DEFAULT;
-static uint32_t sql_shown_until = 0;
+static bool digital = false; // the voice frequencies in the satellite's digital mode (#), until a pass is opened
 
 static void tune(bool force);
+static int shown_pass(void);
 
 static int32_t local_offset(void)
 {
@@ -231,6 +248,31 @@ static int shown_pass(void)
     return (satellite_pass_count(sat) > 0) ? 0 : -1;
 }
 
+// The satellite's APRS as the screen is now: its frames received on any of its frequencies, its messages (#761) on the
+// APRS one only; both go on under the message screens
+static void aprs_apply(void)
+{
+    bool on = tuned && (sat_aprs != 0) && !sstv_over;
+
+    radio_aprs_receive(RADIO_APRS_RX_SATELLITE, on);
+    aprs_message_satellite((on && (freq_kind == SATELLITE_FREQ_APRS)) ? sat_aprs : 0);
+}
+
+// The pass going on (each second, on top or covered): the Doppler; at its end no message sent again
+static void follow_pass(void)
+{
+    uint32_t now = datetime_now();
+    int p = shown_pass();
+    const satellite_pass_t *pass = (p >= 0) ? satellite_pass(sat, p) : NULL;
+    bool in_pass = pass && (now >= pass->aos) && (now <= pass->los);
+
+    tune(false);
+    if (was_in_pass && !in_pass) {
+        sms_end_retries();
+    }
+    was_in_pass = in_pass;
+}
+
 static void enter(void *arg)
 {
     int32_t *started = ui_state();
@@ -239,7 +281,7 @@ static void enter(void *arg)
     if (*started == 0) {
         *started = 1;
         tuned = false; // the radio on the home screen's channel until a pass is opened
-        sat_aprs = false;
+        sat_aprs = 0;
         view = VIEW_LIST;
         selected = 0;
         filter_on = (extra_options_sat_elevation() > 0); // the threshold set: on at once, # shows them all (#394)
@@ -261,13 +303,31 @@ static void enter(void *arg)
         }
         ui_timer_start((predicted && !filter_pending) ? REFRESH_MS : PREDICT_MS);
     }
-    radio_aprs_receive(RADIO_APRS_RX_SATELLITE, tuned && sat_aprs); // back on top: as it was
+    sstv_over = false;
+    aprs_apply(); // back on top: as it was
 }
 
-// Popped or covered: the radio no longer on the satellite's channel
+// Popped: the radio no longer on the satellite's channel. Covered: it stays there (radio_channel())
 static void leave(void)
 {
-    radio_aprs_receive(RADIO_APRS_RX_SATELLITE, false);
+    if (ui_removing()) {
+        tuned = false;
+    }
+    aprs_apply();
+}
+
+// On the APRS frequencies of a satellite with an APRS configuration UP opens the messages (#761), else the SSTV page
+static bool has_messages(void)
+{
+    return (freq_kind == SATELLITE_FREQ_APRS) && (sat_aprs != 0);
+}
+
+// Under another screen (the messages, the lock): the Doppler goes on, but not under a transmission
+static void covered(void)
+{
+    if ((view == VIEW_PASS) && tuned && !sstv_over && !radio_is_transmitting()) {
+        follow_pass();
+    }
 }
 
 static bool timer(void)
@@ -283,7 +343,7 @@ static bool timer(void)
     }
     ui_timer_start((predicted && !filter_pending) ? REFRESH_MS : PREDICT_MS);
     if (predicted && (view == VIEW_PASS)) {
-        tune(false);
+        follow_pass();
     }
     if (!predicted) {
         int done = satellite_predicted_count();
@@ -293,6 +353,54 @@ static bool timer(void)
         return changed;
     }
     return true;
+}
+
+// The satellite's CTCSS on these frequencies, when it has one
+static bool has_tone(const satellite_freq_t *nominal)
+{
+    return (nominal->tx_ctcss != 0) && (nominal->tx_ctcss != 0xFFFF) && ((nominal->tx_ctcss & 0x8000) == 0);
+}
+
+// The mode of the frequencies shown: FM, or the satellite's digital mode switched to on the voice frequencies
+static uint8_t shown_mode(void)
+{
+    return (digital && (freq_kind == SATELLITE_FREQ_VOICE)) ? satellite_digital_mode(sat) : CODEPLUG_MODE_FM;
+}
+
+// The DMR target of a digital channel (TG 99, timeslot 1), for the transmit screen
+static void dmr_target(tx_target_t *target)
+{
+    memset(target, 0, sizeof(*target));
+    target->id = DIGITAL_DMR_TG;
+    target->timeslot = 1;
+    snprintf(target->name, sizeof(target->name), "%s %d", text(TEXT_TG), DIGITAL_DMR_TG);
+}
+
+// The simplex defaults of the channel's digital mode (the header's comment), given to the radio as the home screens'
+// tx_target_apply() does
+static void digital_defaults(void)
+{
+    switch (channel.mode) {
+    case CODEPLUG_MODE_DMR:
+        channel.tx_colour = 1;
+        channel.libre_dmr_flag1 |= FLAG1_FORCE_DMO;
+        dmr_set_tx_id(DIGITAL_DMR_TG);
+        break;
+    case CODEPLUG_MODE_P25:
+        codeplug_set_p25_nac(&channel, CODEPLUG_P25_NAC_DEFAULT);
+        p25_radio_set_target(CODEPLUG_P25_NAC_DEFAULT, 1);
+        break;
+    case CODEPLUG_MODE_YSF:
+        codeplug_set_ysf_dgid(&channel, 0);
+        ysf_radio_set_channel(0, false);
+        break;
+    case CODEPLUG_MODE_DSTAR:
+        codeplug_set_dstar_via_repeater(&channel, false);
+        dstar_radio_set_channel(false, 0);
+        break;
+    default:
+        break;
+    }
 }
 
 // The channel of the screen (ui_screen_t.channel): the satellite's once a pass was opened, else the home screen's
@@ -326,18 +434,36 @@ static void tune(bool force)
     }
     memset(&channel, 0, sizeof(channel));
     memset(channel.name, 0xFF, sizeof(channel.name));
-    channel.mode = CODEPLUG_MODE_FM;
+    channel.mode = shown_mode();
     channel.rx_freq = rx;
     channel.tx_freq = (tx != 0) ? tx : rx;
-    channel.flag4 = FLAG4_WIDE | ((tx == 0) ? FLAG4_RX_ONLY : 0);
+    channel.flag4 = ((channel.mode == CODEPLUG_MODE_FM) ? FLAG4_WIDE : 0) | ((tx == 0) ? FLAG4_RX_ONLY : 0);
     channel.rx_tone = CODEPLUG_CSS_NONE;
-    channel.tx_tone = ((nominal->tx_ctcss != 0) && (nominal->tx_ctcss != 0xFFFF) && ((nominal->tx_ctcss & 0x8000) == 0))
-                          ? nominal->tx_ctcss
-                          : CODEPLUG_CSS_NONE;
+    channel.tx_tone = ((channel.mode == CODEPLUG_MODE_FM) && has_tone(nominal)) ? nominal->tx_ctcss : CODEPLUG_CSS_NONE;
     channel.sql = sql;
     channel.not_in_codeplug_flag = 0x01;
+    digital_defaults();
     tuned = true; // the UI task tunes it after the event (radio_channel())
-    radio_aprs_receive(RADIO_APRS_RX_SATELLITE, sat_aprs);
+    aprs_apply();
+}
+
+void satellite_screen_track(void)
+{
+    if ((view == VIEW_PASS) && tuned) {
+        tune(false);
+    }
+}
+
+bool satellite_screen_tx_hz(uint32_t *hz)
+{
+    satellite_look_t look;
+
+    if ((view != VIEW_PASS) || !tuned) {
+        return false;
+    }
+    satellite_look(sat, datetime_now(), &look);
+    *hz = look.tx_hz[freq_kind];
+    return *hz != 0;
 }
 
 static void open_selected(void)
@@ -350,7 +476,9 @@ static void open_selected(void)
     view = VIEW_PASS;
     signal_view = false;
     tuned = false;
-    sat_aprs = aprs_config_find(satellite_name(sat), &sat_config) != 0;
+    digital = false;
+    sat_aprs = aprs_config_find(satellite_name(sat), &sat_config);
+    was_in_pass = false;
     for (int i = 0; i < SATELLITE_FREQS; i++) { // the first kind this satellite has
         if (satellite_freq(sat, (satellite_freq_kind_t)i)->rx_hz != 0) {
             freq_kind = (satellite_freq_kind_t)i;
@@ -442,6 +570,21 @@ static bool handle(const ui_event_t *ev)
             next_freq_kind();
             return true;
         }
+        if (press && (ev->key == UI_KEY_UP) && tuned && has_messages()) {
+            sms_screen_open(); // sent and received through the satellite, the Doppler kept (covered())
+            return false;
+        }
+        if (press && (ev->key == UI_KEY_UP) && tuned && (shown_mode() == CODEPLUG_MODE_FM)) {
+            sstv_over = true;
+            ui_push(&sstv_screen, SSTV_SCREEN_SATELLITE); // its images through the satellite, the Doppler kept
+            return false;
+        }
+        if (press && (ev->key == UI_KEY_HASH) && (freq_kind == SATELLITE_FREQ_VOICE) &&
+            (satellite_digital_mode(sat) != CODEPLUG_MODE_FM)) {
+            digital = !digital;
+            tune(true);
+            return true;
+        }
         if (press && (ev->key == UI_KEY_PTT) && lock_screen_refuses_tx()) {
             return false; // the PTT locked (only the home screens filter it): nothing sent
         }
@@ -451,15 +594,17 @@ static bool handle(const ui_event_t *ev)
             return false;
         }
         if (press && (ev->key == UI_KEY_PTT) && tuned) {
+            tx_target_t target;
+
             tune(true); // the transmit frequency of this moment
-            tx_screen_open(satellite_name(sat), text(TEXT_SATELLITE), &channel);
+            dmr_target(&target);
+            tx_screen_open_to(satellite_name(sat), text(TEXT_SATELLITE), &channel,
+                              (channel.mode == CODEPLUG_MODE_DMR) ? &target : NULL);
             return false;
         }
         if (direction != 0) {
             sql = (uint8_t)CLAMP(sql + direction, SQL_MIN, SQL_MAX);
-            sql_shown_until = systime_get_ms() + SQL_SHOWN_MS;
             tune(true);
-            ui_timer_start(SQL_SHOWN_MS); // drawn again without it after
             return true;
         }
         return false;
@@ -547,7 +692,7 @@ static void draw_list(void)
         data.name = satellite_name(e->sat);
         data.value = value;
         data.sub = sub;
-        list_view_draw_row2(LIST_VIEW_TOP + (row * LIST_VIEW_ROW2_HEIGHT), &data);
+        list_view_draw_row2(LIST_VIEW_TOP + (row * list_view_row2_height_shown()), &data);
     }
     bars_draw_keys((entry_count > 0) ? text(TEXT_UI_SELECT) : NULL, text(TEXT_UI_BACK));
 }
@@ -785,16 +930,22 @@ static void draw_pass(void)
         draw_freq_card(freq_y + FREQ_CARD_H + FREQ_CARD_GAP, true, look.tx_hz[freq_kind], nominal->tx_hz);
     }
 
-    // The chips: the satellite's tone, the squelch a moment after a change (the knob, LEFT / RIGHT)
-    if ((nominal->tx_ctcss != 0) && (nominal->tx_ctcss != 0xFFFF) && ((nominal->tx_ctcss & 0x8000) == 0)) {
+    // The chips: the mode when the satellite has a digital one (#: FM or it), the satellite's tone in FM, the squelch
+    // (the knob, LEFT / RIGHT; always shown: passes are mostly worked with it open, #394)
+    if ((freq_kind == SATELLITE_FREQ_VOICE) && (satellite_digital_mode(sat) != CODEPLUG_MODE_FM)) {
+        cx = chip_draw(cx, CHIPS_Y, codeplug_mode_name(shown_mode()), &font_roboto17, THEME_COLOUR_ACCENT, digital);
+    }
+    if ((shown_mode() == CODEPLUG_MODE_FM) && has_tone(nominal)) {
         snprintf(buffer, sizeof(buffer), "%d.%d Hz", nominal->tx_ctcss / 10, nominal->tx_ctcss % 10);
         cx = chip_draw_icon(cx, CHIPS_Y, ICONS_TONE, buffer, &font_roboto17, THEME_COLOUR_ACCENT, true);
     }
-    if ((int32_t)(sql_shown_until - ui_frame_ms()) > 0) {
-        snprintf(buffer, sizeof(buffer), "%d%%", (sql - SQL_MIN) * 5);
-        (void)chip_draw_icon(cx, CHIPS_Y, ICONS_SQUELCH, buffer, &font_roboto17, THEME_COLOUR_ACCENT, true);
-    }
-    bars_draw_keys(kind_name, text(TEXT_UI_BACK));
+    snprintf(buffer, sizeof(buffer), "%d%%", (sql - SQL_MIN) * 5);
+    (void)chip_draw_icon(cx, CHIPS_Y, ICONS_SQUELCH, buffer, &font_roboto17, THEME_COLOUR_ACCENT, true);
+    bars_hint_t kind = {BARS_KEY_MENU, kind_name, 0};
+    bars_hint_t up = {BARS_KEY_ARROWS, text(has_messages() ? TEXT_SMS : TEXT_SSTV), BARS_ARROW_UP};
+    bars_hint_t back = {BARS_KEY_BACK, text(TEXT_UI_BACK), 0};
+
+    bars_draw_hints(&kind, (shown_mode() == CODEPLUG_MODE_FM) ? &up : NULL, &back);
 }
 
 // The passes of the satellite, one at a time: its name as the title, the pass's start, maximum and duration as rows
@@ -855,4 +1006,5 @@ const ui_screen_t satellite_screen = {
     .handle = handle,
     .draw = draw,
     .channel = radio_channel,
+    .covered = covered,
 };

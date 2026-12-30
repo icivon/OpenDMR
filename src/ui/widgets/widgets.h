@@ -89,8 +89,9 @@ void card_draw_faded(int32_t y0, int32_t y1, int32_t radius, bool has_edge, uint
 uint16_t card_edge_dimmed(uint16_t edge);
 
 // A banner above the bottom bar (ui_notify_banner()): a white card, a blue badge with a map pin, title bold on the
-// left, right in blue on the right (whole), line dim under them; each cut to its room
-void card_banner_draw(const char *title, const char *right, const char *line);
+// left, right in blue on the right (whole), line dim under them; each cut to its room. menu: the menu key's mark at
+// the line's right end (the key does something on it)
+void card_banner_draw(const char *title, const char *right, const char *line, bool menu);
 
 // A card y .. y + h - 1 with a compass on the left, its arrow to bearing (degrees, 0 north), distance large on the
 // right and direction under it (an APRS station: aprs_station.c)
@@ -110,6 +111,7 @@ typedef struct {
     int16_t bar;        // the time left, 0 - 1000; -1: none
 } scan_card_t;
 void scan_card_draw(int32_t y, int32_t h, const scan_card_t *card);
+void scan_plain_draw(int32_t y, int32_t h, const scan_card_t *card); // its text alone, no card (the VFO scan's page)
 // A chip (a rounded label on a tint of colour) at x, y; strong: the text (and icon) in colour, else in the label
 // colour. Returns the x after it and its gap. icon: ICONS_COUNT for none
 int32_t chip_draw(int32_t x, int32_t y, const char *text, const font_t *font, theme_colour_t colour, bool strong);
@@ -143,6 +145,9 @@ int32_t mode_box_width(const font_t *font);
 #define SWITCH_WIDTH  34
 #define SWITCH_HEIGHT 18
 int32_t switch_draw(int32_t right, int32_t y, bool on);
+// A checkbox (a list where several are chosen), its right edge at right, CHECKBOX_SIZE high; returns its left edge
+#define CHECKBOX_SIZE 18
+int32_t checkbox_draw(int32_t right, int32_t y, bool checked, theme_colour_t colour);
 // A bool's value as a switch: 1 On, 0 Off (text(TEXT_ON / TEXT_OFF)), -1 another one (N/A ...: shown as text)
 int switch_value(const char *value);
 // A band of the screen's full width in colour: a lighter top (the status bar) or a darker bottom (the bottom bars)
@@ -200,11 +205,20 @@ typedef enum {
     BARS_KEY_ARROWS = 0, // the four arrows' mark
     BARS_KEY_KNOB,       // the knob's mark
     BARS_KEY_MENU,       // the menu key (left)
-    BARS_KEY_BACK        // the back key (right)
+    BARS_KEY_BACK,       // the back key (right)
+    BARS_KEY_ARROWS_KNOB, // the arrows' mark and the knob's: the arrows lit and the knob do the same thing
+    BARS_KEY_PTT,         // the PTT, by name (the SSTV page: it sends the image)
+    BARS_KEY_DIGITS       // the digits 1 to 9 (the icon menus)
 } bars_key_t;
+// The arrows lit in the arrows' mark (bars_hint_t.arrows): the others dim; none given: all lit
+#define BARS_ARROW_UP    0x01
+#define BARS_ARROW_DOWN  0x02
+#define BARS_ARROW_LEFT  0x04
+#define BARS_ARROW_RIGHT 0x08
 typedef struct {
     bars_key_t key;
     const char *action;
+    uint8_t arrows; // BARS_KEY_ARROWS / _KNOB: BARS_ARROW_x of the arrows that do it; 0: all
 } bars_hint_t;
 void bars_draw_hints(const bars_hint_t *left, const bars_hint_t *middle, const bars_hint_t *right);
 // Or a message across it, centred, in colour (the CPS: keep the cable in)
@@ -218,7 +232,7 @@ typedef struct {
     const char *name;
     uint8_t removed; // CHANNEL_PANEL_x rows left out (an option hides them): their room goes to the name
     const char *frequency;    // receive, e.g. "438.50000" ("MHz" and the RX label drawn after)
-    const char *tx_frequency; // transmit, e.g. "433.50000", or "--" (receive only); NULL: no line
+    const char *tx_frequency; // transmit, e.g. "433.50000"; NULL: no line, its room to the others (receive only, #648)
     const scan_card_t *scan;  // the scan's card in the transmit frequency's place; NULL: none
     icons_id_t line_icon;  // ICONS_COUNT: none (no line either, unless line_right)
     const char *line_text;
@@ -226,6 +240,8 @@ typedef struct {
     const char *line_right;  // right aligned on the line, in the label colour (P25: the NAC); NULL: none
     bool line_right_squelch; // line_right is the squelch: ICONS_SQUELCH before it
     bool line_right_monitor; // and the monitor is on (#313): ICONS_SOUND instead, both in the warning colour
+    const char *line_distance; // the channel from us ("12.3km NE", position.c), ICONS_LOCATION chip; NULL: none
+    bool own_position;         // the own GPS position row (own_position_draw()), over the recent callers
     const char *recent[CHANNEL_PANEL_RECENT];        // the last heard callers ("EA1ABC John"); NULL: no row
     const char *recent_detail[CHANNEL_PANEL_RECENT]; // after the caller: the talk group or "PC"; NULL: none
     const char *recent_when[CHANNEL_PANEL_RECENT];   // right aligned on the row, e.g. "3 min"
@@ -238,8 +254,17 @@ typedef struct {
 #define CHANNEL_PANEL_FREQUENCIES 0x02 // RX and TX
 #define CHANNEL_PANEL_LINE        0x04 // the separator and the talk group / tone line
 #define CHANNEL_PANEL_RECENT_ROWS 0x08
+#define CHANNEL_PANEL_POSITION    0x10 // the own GPS position row
 
 void channel_panel_draw(const channel_panel_data_t *data);
+
+// The own GPS position (Display options -> My position, #681) as the home and transmit screens show it: degrees,
+// minutes and seconds ("34°36'13\"S 58°22'54\"W", true), else "GPS --" (no fix) or "GPS Off" (false); drawn centred
+// on the row y .. y + h in the warning colour, in font (17 px when too wide)
+#define OWN_POSITION_ROW_H     26 // 20 px
+#define OWN_POSITION_ROW_SMALL 21 // 17 px
+bool own_position_text(char *out, size_t size);
+void own_position_draw(int32_t y, int32_t h, const font_t *font);
 
 // ---- Column layout (layout.c): rows one under the other; the room of those left out goes to the one that grows ----
 typedef struct {
@@ -294,12 +319,20 @@ void s_meter_draw_bar(int32_t x, int32_t y, int32_t w, int32_t h, const s_meter_
 void s_meter_draw_column(int32_t x, int32_t y, int32_t w, int32_t h, const s_meter_data_t *data);
 
 // ---- List: title bar, rows of a number, a name and a value (menus, settings) ----
-#define LIST_VIEW_ROWS       9 // rows on the screen, the selected one in the middle (OpenGD77 menus)
+#define LIST_VIEW_ROWS       9 // rows on the screen at the normal font size
 #define LIST_VIEW_ROW_HEIGHT 28 // 9 rows end at 286: the hint bar under them
 #define LIST_VIEW_TOP        34
 
-#define LIST_VIEW_ROWS2       5 // two-line rows (e.g. last heard) between the title and the soft keys
-#define LIST_VIEW_ROW2_HEIGHT 44
+// The menus' font size (Display options, extra_options_font_size()): the rows of all the lists and pages
+// (list_view_draw_row(), list_view_draw_row2()) are taller, of a larger font, the same screenful: Normal (17 px, 9 rows
+// of 28, 5 two-line ones of 44) or Large (20 px, 7 of 36, 5 of 50). A page of its own layout goes by these heights
+int32_t list_view_rows_shown(void);
+int32_t list_view_row_height_shown(void);
+int32_t list_view_row2_height_shown(void);
+const font_t *list_view_font_shown(void);       // the size's font
+const font_t *list_view_small_font_shown(void); // one size smaller (a long name or value is cut in it)
+
+#define LIST_VIEW_ROWS2 5 // two-line rows (e.g. last heard) between the title and the soft keys
 
 typedef struct {
     icons_id_t icon; // ICONS_COUNT: none
@@ -315,15 +348,19 @@ typedef struct {
     bool adjustable; // LEFT / RIGHT and the knob change the value (the hint bar says so: the list's own)
     bool is_bool;    // the value is a bool variable's: shown as a switch while it is On or Off (not N/A ...)
     uint8_t number;  // shown before the name (the digit keys jump to it: list_digit_jump()); 0: none
+    bool has_checkbox; // a checkbox on the right instead of the value
+    bool checked;
 } list_view_row_t;
 
-void list_view_draw_row(int32_t row, const list_view_row_t *data);  // row 0 (top) .. LIST_VIEW_ROWS - 1
-// The same row at y (rows y .. y + LIST_VIEW_ROW_HEIGHT - 1) on a screen of its own layout; separator: the line under
-void list_view_draw_row_at(int32_t y, const list_view_row_t *data, bool separator);
+// At the chosen font size (above): row 0 (top) .. list_view_rows_shown() - 1
+void list_view_draw_row(int32_t row, const list_view_row_t *data);
+// The row at y, h high (rows y .. y + h - 1), on a screen of its own layout; h: list_view_row_height_shown(), or
+// LIST_VIEW_ROW_HEIGHT where there is no room for the large size (the normal font then); separator: the line under
+void list_view_draw_row_at(int32_t y, int32_t h, const list_view_row_t *data, bool separator);
 // The swatch of a row in any colour (native format), drawn after the row
 void list_view_fill_swatch(int32_t row, uint16_t colour);
-// Two-line row: name, sub under it, value right aligned on the middle; rows y .. y + LIST_VIEW_ROW2_HEIGHT - 1
-// (under the title: y = LIST_VIEW_TOP + (row * LIST_VIEW_ROW2_HEIGHT), row 0 .. LIST_VIEW_ROWS2 - 1)
+// Two-line row: name, sub under it, value right aligned on the middle; rows y .. y +
+// list_view_row2_height_shown() - 1 (under the title: y = LIST_VIEW_TOP + (row * that), row 0 .. LIST_VIEW_ROWS2 - 1)
 void list_view_draw_row2(int32_t y, const list_view_row_t *data);
 // Text under the title (results, confirmations, empty list): up to two lines, left aligned; NULL: no line
 void list_view_draw_text(const char *line1, const char *line2, theme_colour_t colour);
@@ -355,6 +392,45 @@ void grid_view_draw_cell(int32_t x, int32_t y, int32_t w, const grid_view_cell_t
 void grid_view_draw_box(int32_t x, int32_t y, int32_t w, int32_t h, bool selected);
 // Under the tiles: up and down marks, lit when there are rows that way (none when all the rows are shown)
 void grid_view_draw_scroll(int32_t top, int first_row, int rows);
+
+// ---- Settings (settings_view.c): the rows of a page of settings, of different heights, the selected one opened ----
+#define SETTINGS_VIEW_TOP    (LIST_VIEW_TOP + 1)
+#define SETTINGS_VIEW_HEIGHT (WIDGET_HINT_BAR_TOP - 1 - SETTINGS_VIEW_TOP)
+
+typedef struct {
+    const char *heading; // of the group that begins with this row; NULL: none
+    const char *name;
+    const char *value; // NULL or "": none
+    bool selected;
+    bool is_bool;    // a switch while the value is On or Off
+    bool adjustable; // the knob and LEFT / RIGHT change it
+    bool opens;      // the menu key does something
+    bool has_range;  // number, min and max: a slider
+    int16_t number;
+    int16_t min;
+    int16_t max;
+    const text_id_t *options; // a choice: all of them, option the one chosen; NULL: not one
+    uint8_t options_count;
+    uint8_t option;
+} settings_view_row_t;
+
+int32_t settings_view_height(const settings_view_row_t *row); // with its heading
+void settings_view_draw(int32_t y, const settings_view_row_t *row);
+
+// ---- Icon grid (icon_grid.c): a menu as large icons, their names under them, all on one page ----
+#define ICON_GRID_COLUMNS 3
+#define ICON_GRID_CELLS   9
+
+typedef struct {
+    uint8_t icon; // icons_large_id_t
+    const char *name;
+    const char *value; // a short one beside the icon; NULL: none
+    bool selected;
+} icon_grid_cell_t;
+
+void icon_grid_draw_cell(int index, const icon_grid_cell_t *cell);
+// The place after a step: dx along the reading order, dy in the column, both going round
+int icon_grid_move(int index, int count, int dx, int dy);
 
 // ---- Digit entry: a number typed on the keypad, large (docs/manual number-entry.png) ----
 #define DIGIT_ENTRY_MAX 8
