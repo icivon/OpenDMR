@@ -328,7 +328,8 @@ comes the target, `ALL`, with the CAN on the right of its line (e.g. `CAN 0`).
 - The **CAN** (channel access number, 0 - 15) is set in the channel details (on an M17 channel the colour code row
   becomes the CAN). It is transmitted with each call; received calls are not filtered by CAN, all are played.
 - **Transmit**: always to ALL (broadcast), from the callsign under General in the CPS. A received call shows the
-  caller's callsign in large letters, the country under it (from the callsign, as on YSF).
+  caller's callsign in large letters, the country under it (from the callsign, as on YSF). Through a hotspot (Pi-Star,
+  WPSD) the hotspot's own callsign shows first; the speaker's replaces it after about 2 seconds, when the hotspot sends it.
 - Receive: demodulated and decoded in software, as NXDN; transmit: our own Codec 2 3200 encoder, checked against the
   reference libcodec2 (nearly the same frames).
 - **The voice quality is not yet what we want**: Codec 2 3200 itself sounds duller than the AMBE+2 of DMR and NXDN,

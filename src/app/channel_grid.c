@@ -329,7 +329,7 @@ static void draw_frequency(int32_t x, int32_t y, int32_t w, bool tx, bool select
 // A frequency and its mode on a line of the question
 static void draw_frequency_mode(int32_t y, const char *frequency, const char *mode, theme_colour_t colour)
 {
-    char line[2 * LABEL_SIZE];
+    char line[(2 * LABEL_SIZE) + 2];
 
     snprintf(line, sizeof(line), "%s  %s", frequency, mode);
     draw_text(CONFIRM_X, y, line, &font_roboto20, FONT_ALIGN_LEFT, colour);
